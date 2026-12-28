@@ -1,0 +1,454 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2f5d3a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Household Manager">
+<title>Household Manager</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="toprow">
+    <h1>Household Manager</h1>
+    <button type="button" id="userBadge" class="userbadge" hidden title="Who's using this device"></button>
+    <span id="syncInfo" class="sync"></span>
+    <button id="refreshBtn" class="iconbtn" aria-label="Refresh" title="Refresh">&#x21bb;</button>
+    <button id="settingsBtn" class="iconbtn" aria-label="Settings" title="Settings">&#9881;</button>
+  </div>
+  <div class="viewtabs" id="viewTabs" role="tablist">
+    <button type="button" data-view="inventory" class="on" role="tab">Inventory</button>
+    <button type="button" data-view="shopping" role="tab">Shopping <span class="tbadge" id="shopBadge" hidden></span></button>
+    <button type="button" data-view="chores" role="tab">Chores <span class="tbadge" id="choreBadge" hidden></span></button>
+    <button type="button" data-view="projects" role="tab">Projects <span class="tbadge" id="projBadge" hidden></span></button>
+    <button type="button" data-view="recipes" role="tab">Recipes <span class="tbadge" id="recipeBadge" hidden></span></button>
+  </div>
+  <div class="searchwrap" id="invControls1">
+    <div class="searchrow">
+      <div class="searchbox">
+        <input id="search" class="search" type="search" placeholder="Search: do we have...?" autocomplete="off" enterkeyhint="search" aria-label="Search items">
+        <button id="clearSearch" class="clearbtn" aria-label="Clear search" hidden>&times;</button>
+      </div>
+      <button type="button" id="filtersBtn" class="filtersbtn" aria-expanded="false" aria-controls="invFiltersPanel">&#9776; Filters</button>
+    </div>
+    <div class="invfilters" id="invFiltersPanel" hidden>
+      <div class="pills" id="statusPills" role="tablist" aria-label="Status filter">
+        <button data-status="all" class="pill on">All <span class="cnt" id="cntAll"></span></button>
+        <button data-status="in_stock" class="pill">Have <span class="cnt" id="cntHave"></span></button>
+        <button data-status="low" class="pill">Low <span class="cnt" id="cntLow"></span></button>
+        <button data-status="out" class="pill">Need / Out <span class="cnt" id="cntOut"></span></button>
+        <button data-status="expiring" class="pill">Expiring Soon <span class="cnt" id="cntExp"></span></button>
+      </div>
+      <div class="pills loc" id="locPills" aria-label="Location filter">
+        <button data-loc="all" class="pill on">All</button>
+        <button data-loc="Pantry" class="pill">Pantry</button>
+        <button data-loc="Freezer" class="pill">Freezer</button>
+        <button data-loc="Fridge" class="pill">Fridge</button>
+        <button data-loc="Spices" class="pill">Spices</button>
+        <button data-loc="Other" class="pill">Other</button>
+      </div>
+      <div class="invfilterbtns">
+        <button type="button" id="clearFiltersBtn" class="btn secondary" disabled>Clear filters</button>
+        <span class="grow"></span>
+        <button type="button" id="filtersDoneBtn" class="btn primary">Done</button>
+      </div>
+    </div>
+  </div>
+</header>
+<div id="banner" class="banner" hidden></div>
+<main id="list" aria-live="polite"></main>
+<section id="shopView" hidden>
+  <form id="shopForm" class="shopadd" autocomplete="off">
+    <input id="shopName" maxlength="120" placeholder="Add to shopping list..." enterkeyhint="next" aria-label="Item to buy">
+    <input id="shopQty" maxlength="60" placeholder="Qty / size (optional)" enterkeyhint="done" aria-label="Quantity or size">
+    <button type="submit" class="btn primary">Add</button>
+  </form>
+  <div id="shopList" aria-live="polite"></div>
+  <button type="button" id="clearCheckedBtn" class="btn secondary clearchecked" hidden>Clear checked</button>
+</section>
+<section id="choreView" hidden>
+  <div class="ptsbar" id="pointsBar">
+    <div class="ptsvals" id="pointsVals"></div>
+    <button type="button" id="rewardsBtn" class="btn secondary rwbtn">&#127873; Rewards</button>
+  </div>
+  <form id="choreQuickForm" class="shopadd chorequick" autocomplete="off">
+    <input id="choreQuickName" maxlength="120" placeholder="Quick add a chore..." enterkeyhint="done" aria-label="Chore name">
+    <button type="submit" class="btn primary">Add</button>
+  </form>
+  <div class="chorefilters">
+    <div class="seg cstat" id="choreStatus">
+      <button type="button" data-v="all" class="on">All</button><button type="button" data-v="todo">To Do</button><button type="button" data-v="done">Done</button>
+    </div>
+    <div class="frow">
+      <select id="choreMemberFilter" class="sel small" aria-label="Filter by person"></select>
+      <select id="choreRoomFilter" class="sel small" aria-label="Filter by room or type"></select>
+    </div>
+  </div>
+  <div id="choreList" aria-live="polite"></div>
+  <button type="button" id="clearCompletedBtn" class="btn secondary clearchecked" hidden>Clear completed</button>
+</section>
+<section id="projView" hidden>
+  <div class="psum" id="projSummary">
+    <div><span class="pl">Estimated</span><b id="psEst">$0</b></div>
+    <div><span class="pl">Set aside</span><b id="psSaved">$0</b></div>
+    <div><span class="pl">Still needed</span><b id="psNeed">$0</b></div>
+  </div>
+  <div class="chorefilters">
+    <div class="seg cstat" id="projStatus">
+      <button type="button" data-v="all" class="on">All</button><button type="button" data-v="open">Open</button><button type="button" data-v="done">Done</button>
+    </div>
+    <select id="projMemberFilter" class="sel small" aria-label="Filter projects by person"></select>
+  </div>
+  <div id="projList" aria-live="polite"></div>
+</section>
+<section id="recipeView" hidden>
+  <div class="searchwrap rsearch">
+    <div class="searchbox">
+      <input id="recipeSearch" class="search" type="search" placeholder="Search recipes..." autocomplete="off" enterkeyhint="search" aria-label="Search recipes">
+    </div>
+  </div>
+  <div class="pills rfilters" id="recipeStatusChips" role="tablist" aria-label="Recipe availability filter">
+    <button type="button" data-v="all" class="pill on">All</button>
+    <button type="button" data-v="ready" class="pill">Ready to cook</button>
+    <button type="button" data-v="missing" class="pill">Missing items</button>
+  </div>
+  <div class="pills rfilters rcats" id="recipeCatChips" aria-label="Recipe category filter"></div>
+  <div id="recipeList" aria-live="polite"></div>
+</section>
+
+<div class="bottombar">
+  <button id="copyBtn" class="btn secondary">Copy list</button>
+  <button id="addBtn" class="btn primary">+ Add Item</button>
+  <button id="spinWheelBtn" class="btn secondary wheelbtn" hidden>&#127920; Spin Wheel</button>
+  <button id="addChoreBtn" class="btn primary" hidden>+ Add Chore</button>
+  <button id="addProjBtn" class="btn primary" hidden>+ Add Project</button>
+  <button id="addRecipeBtn" class="btn primary" hidden>+ Add Recipe</button>
+</div>
+
+<div id="sheet" class="sheet" hidden>
+  <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+    <h2 id="sheetTitle">Add Item</h2>
+    <form id="itemForm" autocomplete="off">
+      <label>Name<input id="fName" required maxlength="120" placeholder="e.g. Black beans"></label>
+      <div class="two">
+        <label>Quantity<input id="fQty" type="number" inputmode="decimal" step="any" min="0" placeholder="(optional)"></label>
+        <label>Unit<select id="fUnitSel" class="sel"></select></label>
+      </div>
+      <input id="fUnitCustom" maxlength="30" placeholder="Type unit, e.g. squeeze bottle" hidden>
+      <div id="sizeRow" class="sizerow" hidden>
+        <div class="lbl" id="sizeLbl">Size per unit (optional)</div>
+        <div class="two">
+          <input id="fSizeAmt" type="number" inputmode="decimal" step="any" min="0" placeholder="e.g. 10.5" aria-label="Size amount">
+          <div><select id="fSizeUnitSel" class="sel" aria-label="Size unit"></select><input id="fSizeUnitCustom" maxlength="12" placeholder="e.g. ct" hidden></div>
+        </div>
+      </div>
+      <div id="unitPreview" class="upreview" hidden></div>
+      <div class="lbl">Location</div>
+      <div class="seg" id="fLoc" data-value="Pantry">
+        <button type="button" data-v="Pantry">Pantry</button><button type="button" data-v="Freezer">Freezer</button><button type="button" data-v="Fridge">Fridge</button><button type="button" data-v="Spices">Spices</button><button type="button" data-v="Other">Other</button>
+      </div>
+      <div class="lbl">Status</div>
+      <div class="seg st" id="fStatus" data-value="in_stock">
+        <button type="button" data-v="in_stock">Have</button><button type="button" data-v="low">Low</button><button type="button" data-v="out">Need / Out</button>
+      </div>
+      <label>Expires (optional)<input id="fExp" type="date"></label>
+      <label>Notes<textarea id="fNotes" rows="2" maxlength="500" placeholder="Brand, size, where it is..."></textarea></label>
+      <div class="sheetbtns">
+        <button type="button" id="deleteBtn" class="btn danger" hidden>Remove</button>
+        <span class="grow"></span>
+        <button type="button" id="cancelBtn" class="btn secondary">Cancel</button>
+        <button type="submit" class="btn primary">Save</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div id="detail" class="sheet" hidden>
+  <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="dName">
+    <div class="dhead"><h2 id="dName"></h2><button type="button" id="detailX" class="xbtn" aria-label="Close">&times;</button></div>
+    <dl class="dgrid" id="dGrid"></dl>
+    <div class="sheetbtns">
+      <span class="grow"></span>
+      <button type="button" id="detailRemove" class="btn danger">Remove</button>
+      <button type="button" id="detailShop" class="btn secondary">+ Shopping List</button>
+      <button type="button" id="detailClose" class="btn secondary">Close</button>
+      <button type="button" id="detailEdit" class="btn primary">Edit</button>
+    </div>
+  </div>
+</div>
+<div id="choreSheet" class="sheet" hidden>
+  <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="choreSheetTitle">
+    <h2 id="choreSheetTitle">Add Chore</h2>
+    <div id="choreStarters" class="starters"></div>
+    <form id="choreForm" autocomplete="off">
+      <label>Chore name<input id="cName" required maxlength="120" placeholder="e.g. Mop floors"></label>
+      <div class="two">
+        <label>Room / Area<select id="cRoom" class="sel"></select><input id="cRoomCustom" maxlength="40" placeholder="Type room / area" hidden></label>
+        <label>Type<select id="cCat" class="sel"></select></label>
+      </div>
+      <div class="two">
+        <label>Repeat<select id="cFreq" class="sel"></select></label>
+        <label>Assigned to<select id="cWho" class="sel"></select></label>
+      </div>
+      <div class="lbl">Estimated time (minutes)</div>
+      <div class="timechips" id="cTimeChips">
+        <button type="button" data-min="5">5m</button><button type="button" data-min="10">10m</button><button type="button" data-min="15">15m</button><button type="button" data-min="30">30m</button><button type="button" data-min="45">45m</button><button type="button" data-min="60">60m</button>
+      </div>
+      <div class="timerow">
+        <input id="cMinutes" type="number" inputmode="numeric" step="1" min="1" max="1440" placeholder="15" aria-label="Estimated minutes">
+        <span class="timepreview" id="cTimePreview">= 15 base pts &middot; 15 base XP</span>
+      </div>
+      <p class="muted timehint">Points and XP are based on time: 1 minute = 1 base point and 1 base XP.</p>
+      <label>Notes<textarea id="cNotes" rows="2" maxlength="500" placeholder="Optional details"></textarea></label>
+      <div class="sheetbtns">
+        <button type="button" id="choreDeleteBtn" class="btn danger" hidden>Remove</button>
+        <span class="grow"></span>
+        <button type="button" id="choreCancelBtn" class="btn secondary">Cancel</button>
+        <button type="submit" class="btn primary">Save</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div id="choreDetail" class="sheet" hidden>
+  <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="cdName">
+    <div class="dhead"><h2 id="cdName"></h2><button type="button" id="choreDetailX" class="xbtn" aria-label="Close">&times;</button></div>
+    <dl class="dgrid" id="cdGrid"></dl>
+    <div class="sheetbtns">
+      <button type="button" id="cdRemove" class="btn danger">Remove</button>
+      <button type="button" id="cdDone" class="btn secondary">Mark done</button>
+      <button type="button" id="cdClaim" class="btn secondary claimbtn" hidden>Claim</button>
+      <span class="grow"></span>
+      <button type="button" id="cdClose" class="btn secondary">Close</button>
+      <button type="button" id="cdEdit" class="btn primary">Edit</button>
+    </div>
+  </div>
+</div>
+
+<div id="projSheet" class="sheet" hidden>
+  <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="projSheetTitle">
+    <h2 id="projSheetTitle">Add Project</h2>
+    <form id="projForm" autocomplete="off">
+      <label>Project name<input id="pName" required maxlength="120" placeholder="e.g. Replace porch boards"></label>
+      <div class="two">
+        <label>Area / Room<select id="pRoom" class="sel"></select><input id="pRoomCustom" maxlength="40" placeholder="Type area / room" hidden></label>
+        <label>Assigned to<select id="pWho" class="sel"></select></label>
+      </div>
+      <div class="lbl">Status</div>
+      <div class="seg pstat" id="pStatus" data-value="Planned">
+        <button type="button" data-v="Planned">Planned</button><button type="button" data-v="Saving Up">Saving Up</button><button type="button" data-v="In Progress">In Progress</button><button type="button" data-v="Done">Done</button>
+      </div>
+      <div class="lbl">Priority</div>
+      <div class="seg pstat" id="pPriority" data-value="Medium">
+        <button type="button" data-v="Low">Low</button><button type="button" data-v="Medium">Medium</button><button type="button" data-v="High">High</button>
+      </div>
+      <div class="two">
+        <label>Estimated cost ($)<input id="pEst" type="number" inputmode="decimal" step="0.01" min="0" placeholder="0"></label>
+        <label>Set aside / saved ($)<input id="pSaved" type="number" inputmode="decimal" step="0.01" min="0" placeholder="0"></label>
+      </div>
+      <label>Target date (optional)<input id="pDate" type="date"></label>
+      <label>Notes / parts &amp; materials<textarea id="pNotes" rows="3" maxlength="2000" placeholder="Parts, materials, plans..."></textarea></label>
+      <div class="sheetbtns">
+        <button type="button" id="projDeleteBtn" class="btn danger" hidden>Remove</button>
+        <span class="grow"></span>
+        <button type="button" id="projCancelBtn" class="btn secondary">Cancel</button>
+        <button type="submit" class="btn primary">Save</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div id="projDetail" class="sheet" hidden>
+  <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="pdName">
+    <div class="dhead"><h2 id="pdName"></h2><button type="button" id="projDetailX" class="xbtn" aria-label="Close">&times;</button></div>
+    <dl class="dgrid" id="pdGrid"></dl>
+    <div class="sheetbtns">
+      <button type="button" id="pdRemove" class="btn danger">Remove</button>
+      <span class="grow"></span>
+      <button type="button" id="pdClose" class="btn secondary">Close</button>
+      <button type="button" id="pdEdit" class="btn primary">Edit</button>
+    </div>
+  </div>
+</div>
+
+<div id="recipeDetail" class="sheet" hidden>
+  <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="rdName">
+    <div class="dhead"><h2 id="rdName"></h2><button type="button" id="recipeDetailX" class="xbtn" aria-label="Close">&times;</button></div>
+    <div class="rmeta" id="rdMeta"></div>
+    <div id="rdAvail"></div>
+    <h3 class="rsec">Ingredients</h3>
+    <div id="rdIngredients" class="ringlist"></div>
+    <button type="button" id="rdAddMissing" class="btn secondary raddall" hidden>+ Add all missing to Shopping</button>
+    <h3 class="rsec">Directions</h3>
+    <div id="rdDirections" class="rdirections"></div>
+    <div id="rdNotesWrap"><h3 class="rsec">Notes</h3><div id="rdNotes" class="dnotes"></div></div>
+    <div class="sheetbtns">
+      <button type="button" id="rdRemove" class="btn danger">Delete</button>
+      <span class="grow"></span>
+      <button type="button" id="rdClose" class="btn secondary">Close</button>
+      <button type="button" id="rdEdit" class="btn primary">Edit</button>
+    </div>
+  </div>
+</div>
+
+<div id="recipeSheet" class="sheet" hidden>
+  <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="recipeSheetTitle">
+    <h2 id="recipeSheetTitle">Add Recipe</h2>
+    <form id="recipeForm" autocomplete="off">
+      <label>Name<input id="rName" required maxlength="120" placeholder="e.g. Pancakes"></label>
+      <div class="two">
+        <label>Category<select id="rCat" class="sel"></select></label>
+        <label>Servings<input id="rServings" maxlength="30" placeholder="e.g. 4"></label>
+      </div>
+      <div class="two">
+        <label>Prep time<input id="rPrep" maxlength="30" placeholder="e.g. 10 min"></label>
+        <label>Cook time<input id="rCook" maxlength="30" placeholder="e.g. 15 min"></label>
+      </div>
+      <div class="lbl">Ingredients</div>
+      <div id="rIngRows" class="ringrows"></div>
+      <datalist id="invNames"></datalist>
+      <button type="button" id="rAddIng" class="btn secondary radding">+ Add ingredient</button>
+      <label>Directions<textarea id="rDirections" rows="6" maxlength="8000" placeholder="One step per line"></textarea></label>
+      <label>Notes<textarea id="rNotes" rows="2" maxlength="2000" placeholder="Optional notes"></textarea></label>
+      <div class="sheetbtns">
+        <button type="button" id="recipeCancel" class="btn secondary">Cancel</button>
+        <span class="grow"></span>
+        <button type="submit" id="recipeSave" class="btn primary">Save</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div id="settingsSheet" class="sheet" hidden>
+  <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="dhead"><h2 id="settingsTitle">Settings</h2><button type="button" id="settingsX" class="xbtn" aria-label="Close">&times;</button></div>
+    <p id="settingsOffline" class="muted" hidden>Offline - settings can be changed when the PC is reachable.</p>
+    <div id="deviceUserSection">
+    <h3 class="seth" id="deviceUserTitle">Who's using this device?</h3>
+    <p class="muted setp">Saved on this phone only &mdash; personalizes greetings, points, rewards, and chore check-offs.</p>
+    <div class="userpills" id="deviceUserPills" role="group" aria-label="Who's using this device?"></div>
+    </div>
+    <h3 class="seth">Unit types</h3>
+    <p class="muted setp">Choices in the Unit dropdown (can, bottle, tub...).</p>
+    <div class="chips" id="setUnitsList"></div>
+    <div class="addrow"><input id="setUnitNew" maxlength="30" placeholder="Add a unit, e.g. packet"><button type="button" id="setUnitAdd" class="btn secondary">Add</button></div>
+    <h3 class="seth">Size / quantity types</h3>
+    <p class="muted setp">Choices in the Size per unit dropdown (oz, fl oz, lb...).</p>
+    <div class="chips" id="setSizeList"></div>
+    <div class="addrow"><input id="setSizeNew" maxlength="12" placeholder="Add a size type, e.g. ct"><button type="button" id="setSizeAdd" class="btn secondary">Add</button></div>
+    <h3 class="seth">Household members</h3>
+    <p class="muted setp">People chores can be assigned to. "Anyone" is always available.</p>
+    <div class="chips" id="setMembersList"></div>
+    <div class="addrow"><input id="setMemberNew" maxlength="40" placeholder="Add a person"><button type="button" id="setMemberAdd" class="btn secondary">Add</button></div>
+    <h3 class="seth">Completion Messages</h3>
+    <p class="muted setp" id="cheerIntro">When someone finishes a chore, show them a random message from their list in a celebration pop-up.</p>
+    <p class="muted setp" id="cheerNote" hidden></p>
+    <label class="muted setp" id="cheerForLabel" for="cheerMember" hidden>Messages for</label>
+    <select id="cheerMember" class="sel" aria-label="Person for completion messages"></select>
+    <div class="cheerlist" id="cheerList"></div>
+    <div class="addrow"><input id="cheerNew" maxlength="200" placeholder="Add a message, e.g. Great job!"><button type="button" id="cheerAdd" class="btn secondary">Add</button></div>
+    <p class="muted setp">Saved on the PC, so both phones see the same lists. Removing a unit doesn't change items already saved with it.</p>
+    <div class="sheetbtns">
+      <button type="button" id="deviceResetBtn" class="btn resetbtn" hidden>Reset user</button>
+      <button type="button" id="settingsReset" class="btn danger">Reset to defaults</button>
+      <span class="grow"></span>
+      <button type="button" id="settingsClose" class="btn primary">Done</button>
+    </div>
+  </div>
+</div>
+<div id="wheelSheet" class="sheet" hidden>
+  <div class="sheet-card wheel-card" role="dialog" aria-modal="true" aria-labelledby="wheelTitle">
+    <div class="dhead"><h2 id="wheelTitle">Chore Wheel</h2><button type="button" id="wheelX" class="xbtn" aria-label="Close">&times;</button></div>
+    <div class="seg wmode" id="wheelMode" role="tablist">
+      <button type="button" data-v="single" class="on" role="tab">Single Chore</button><button type="button" data-v="shuffle" role="tab">Shuffle All</button>
+    </div>
+    <div id="wheelSingleOpts">
+      <label class="wlbl" for="wheelChore">Chore to assign</label>
+      <select id="wheelChore" class="sel"></select>
+    </div>
+    <div id="wheelShuffleOpts" hidden>
+      <div class="wlbl">Which chores</div>
+      <div class="seg wscope" id="wheelScope">
+        <button type="button" data-v="unassigned" class="on">Unassigned ('Anyone')</button><button type="button" data-v="all">All open chores</button>
+      </div>
+      <div class="muted wcount" id="wheelScopeCount"></div>
+    </div>
+    <div class="wlbl">Who's in</div>
+    <div class="wchips" id="wheelMembers"></div>
+    <p class="wnote" id="wheelNote" hidden></p>
+    <div class="wheelwrap">
+      <div class="wheelpointer" aria-hidden="true"></div>
+      <canvas id="wheelCanvas" width="280" height="280" aria-label="Prize wheel"></canvas>
+    </div>
+    <div class="wresult" id="wheelResult" aria-live="polite" hidden></div>
+    <div id="wheelShuffleResult" class="wshuffle" hidden></div>
+    <div class="sheetbtns wbtns" id="wheelBtns"></div>
+  </div>
+</div>
+
+<div id="rewardsSheet" class="sheet" hidden>
+  <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="rewardsTitle">
+    <div class="dhead"><h2 id="rewardsTitle">Rewards</h2><button type="button" id="rewardsX" class="xbtn" aria-label="Close">&times;</button></div>
+    <div class="rwbal" id="rewardBalances"></div>
+    <h3 class="seth">Redeem for</h3>
+    <div class="wchips" id="redeemWho"></div>
+    <div id="rewardsList" class="rwlist"></div>
+    <h3 class="seth" id="rewardFormTitle">Add a reward</h3>
+    <form id="rewardForm" autocomplete="off">
+      <label>Reward name<input id="rwName" maxlength="120" placeholder="e.g. Pick movie night"></label>
+      <div class="two">
+        <label>Cost (points)<input id="rwCost" type="number" inputmode="numeric" step="1" min="0" placeholder="25"></label>
+        <label>Note (optional)<input id="rwNote" maxlength="300" placeholder="Details"></label>
+      </div>
+      <div class="sheetbtns">
+        <button type="button" id="rewardCancelEdit" class="btn secondary" hidden>Cancel edit</button>
+        <span class="grow"></span>
+        <button type="submit" id="rewardSaveBtn" class="btn primary">Add Reward</button>
+      </div>
+    </form>
+    <h3 class="seth">Recent redemptions</h3>
+    <div id="rewardHistory" class="rwhist"></div>
+    <div class="sheetbtns"><span class="grow"></span><button type="button" id="rewardsClose" class="btn secondary">Close</button></div>
+  </div>
+</div>
+
+<div id="whoDoneSheet" class="sheet confirm" hidden>
+  <div class="confirm-card" role="dialog" aria-modal="true" aria-labelledby="whoDoneTitle">
+    <h2 id="whoDoneTitle">Who did it?</h2>
+    <p id="whoDoneText"></p>
+    <div class="whobtns" id="whoDoneBtns"></div>
+    <div class="confirmbtns"><button type="button" id="whoDoneCancel" class="btn secondary">Cancel</button></div>
+  </div>
+</div>
+
+<div id="cheerSheet" class="sheet confirm cheer" hidden>
+  <div class="confirm-card cheer-card" role="dialog" aria-modal="true" aria-labelledby="cheerMsg">
+    <div class="cheeremoji" aria-hidden="true">&#127881;</div>
+    <h2 id="cheerMsg"></h2>
+    <div class="levelup" id="cheerLevelUp" hidden></div>
+    <div class="cheerpts" id="cheerPts"></div>
+    <div class="confirmbtns"><button type="button" id="cheerOk" class="btn primary">Thanks!</button></div>
+  </div>
+</div>
+
+<div id="confirmSheet" class="sheet confirm" hidden>
+  <div class="confirm-card" role="alertdialog" aria-modal="true" aria-labelledby="confirmTitle" aria-describedby="confirmText">
+    <h2 id="confirmTitle"></h2>
+    <p id="confirmText"></p>
+    <div class="confirmbtns">
+      <button type="button" id="confirmCancel" class="btn secondary">Cancel</button>
+      <button type="button" id="confirmOk" class="btn danger solid">Remove</button>
+    </div>
+  </div>
+</div>
+<div id="toast" class="toast" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>
