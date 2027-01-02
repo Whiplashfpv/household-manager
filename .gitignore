@@ -6,3 +6,15 @@ Backups/
 *.pid
 .DS_Store
 Thumbs.db
+
+# Generated notification keys, subscriptions, and optional peer configuration
+*-Private/
+vapid*.json
+push-subscriptions*.json
+share-peer*.json
+*.pem
+*.key
+.env
+.env.*
+*.tmp
+*.bak

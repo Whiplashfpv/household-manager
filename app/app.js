@@ -41,12 +41,12 @@
 
   function norm(s) { return String(s == null ? '' : s).trim().toLowerCase(); }
 
-  function api(method, path, body) {
+  function api(method, path, body, timeoutMs) {
     var opts = { method: method, cache: 'no-store', headers: {} };
     if (body !== undefined) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
     var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
     if (ctrl) opts.signal = ctrl.signal;
-    var timer = setTimeout(function () { if (ctrl) ctrl.abort(); }, 10000);
+    var timer = setTimeout(function () { if (ctrl) ctrl.abort(); }, timeoutMs || 10000);
     return fetch(path, opts).then(function (r) {
       clearTimeout(timer);
       return r.text().then(function (t) {
@@ -98,6 +98,7 @@
         if (!Array.isArray(d.chores)) d.chores = [];
         if (!Array.isArray(d.projects)) d.projects = [];
         if (!Array.isArray(d.recipes)) d.recipes = [];
+        if (!Array.isArray(d.mealPlan)) d.mealPlan = [];
         state = d; cachedAt = new Date().toISOString(); lastLoaded = Date.now();
         rebuildUnitSelects();
         saveCache(); setOnline(true); render();
@@ -141,6 +142,8 @@
     renderChores();
     renderProjects();
     renderRecipes();
+    renderMealPlan();
+    maybeRestoreRecipe();
     if (view !== 'inventory') return;
     renderCounts();
     renderInvFilters();
@@ -226,8 +229,46 @@
 
 
   /* ---------- shopping list ---------- */
+  var NAV_KEY = 'pantry.nav.v1';
+  var VALID_VIEWS = ['inventory', 'shopping', 'chores', 'projects', 'recipes', 'mealplan'];
+  function loadNavState() {
+    try {
+      var raw = localStorage.getItem(NAV_KEY);
+      if (!raw) return {};
+      var o = JSON.parse(raw);
+      return o && typeof o === 'object' ? o : {};
+    } catch (e) { return {}; }
+  }
+  function saveNavState(v, rid) {
+    try {
+      var cur = loadNavState();
+      var next = { view: v || cur.view || 'inventory', recipeId: rid !== undefined ? (rid || '') : (cur.recipeId || '') };
+      if (next.view !== 'recipes') next.recipeId = '';
+      localStorage.setItem(NAV_KEY, JSON.stringify(next));
+    } catch (e) {}
+  }
+  var savedNav = loadNavState();
   var view = 'inventory';
-  try { if (location.hash === '#shopping') view = 'shopping'; else if (location.hash === '#chores') view = 'chores'; else if (location.hash === '#projects') view = 'projects'; else if (location.hash === '#recipes') view = 'recipes'; } catch (e) {}
+  var pendingRestoreRecipeId = '';
+  try {
+    var h = (location.hash || '').replace(/^#/, '');
+    if (VALID_VIEWS.indexOf(h) >= 0) {
+      view = h;
+      if (h === 'recipes' && savedNav.recipeId) pendingRestoreRecipeId = savedNav.recipeId;
+    } else if (VALID_VIEWS.indexOf(savedNav.view) >= 0) {
+      view = savedNav.view;
+      if (view === 'recipes' && savedNav.recipeId) pendingRestoreRecipeId = savedNav.recipeId;
+    }
+  } catch (e) {}
+  function maybeRestoreRecipe() {
+    if (!pendingRestoreRecipeId || view !== 'recipes') return;
+    var r = findRecipe(pendingRestoreRecipeId);
+    if (r) {
+      var id = pendingRestoreRecipeId;
+      pendingRestoreRecipeId = '';
+      if ($('recipeDetail').hidden) openRecipeDetail(id);
+    }
+  }
   function shopping() { if (!Array.isArray(state.shoppingList)) state.shoppingList = []; return state.shoppingList; }
   function isOnShoppingList(it) {
     return shopping().some(function (x) { return !x.checked && ((x.pantryItemId && x.pantryItemId === it.id) || norm(x.name) === norm(it.name)); });
@@ -285,11 +326,12 @@
     $('shopForm').querySelectorAll('button').forEach(function (b) { b.disabled = !online; });
   }
   function setView(v) {
-    if (v !== 'shopping' && v !== 'chores' && v !== 'projects' && v !== 'recipes') v = 'inventory';
+    if (VALID_VIEWS.indexOf(v) < 0) v = 'inventory';
     view = v;
     $('viewTabs').querySelectorAll('button').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-view') === v); });
-    var shop = v === 'shopping', ch = v === 'chores', pr = v === 'projects', rc = v === 'recipes';
+    var shop = v === 'shopping', ch = v === 'chores', pr = v === 'projects', rc = v === 'recipes', mp = v === 'mealplan';
     $('recipeView').hidden = !rc;
+    if ($('mealPlanView')) $('mealPlanView').hidden = !mp;
     $('shopView').hidden = !shop;
     $('choreView').hidden = !ch;
     $('projView').hidden = !pr;
@@ -300,9 +342,15 @@
     $('spinWheelBtn').hidden = !ch;
     $('addProjBtn').hidden = !pr;
     $('addRecipeBtn').hidden = !rc;
+    var bottombar = document.querySelector('.bottombar');
+    if (bottombar) bottombar.hidden = mp;
     $('copyBtn').textContent = shop ? 'Copy shopping list' : ch ? 'Copy chores' : 'Copy list';
-    $('copyBtn').hidden = ch || pr || rc;
-    try { history.replaceState(null, '', shop ? '#shopping' : ch ? '#chores' : pr ? '#projects' : rc ? '#recipes' : location.pathname + location.search); } catch (e) {}
+    $('copyBtn').hidden = ch || pr || rc || mp;
+    saveNavState(v, rc ? (recipeDetailId || pendingRestoreRecipeId || '') : '');
+    try {
+      var hashStr = shop ? '#shopping' : ch ? '#chores' : pr ? '#projects' : rc ? '#recipes' : mp ? '#mealplan' : location.pathname + location.search;
+      history.replaceState(history.state, '', hashStr);
+    } catch (e) {}
     render();
     if (v !== 'inventory') load();
   }
@@ -439,7 +487,42 @@
   function isRecurring(c) { return c.frequency && c.frequency !== 'once'; }
   function isDoneRecurring(c) { return isRecurring(c) && c.lastDoneAt === localToday(); }
   function isCompletedOnce(c) { return !isRecurring(c) && !!c.completed; }
-  function isDue(c) { if (isCompletedOnce(c)) return false; if (!isRecurring(c)) return true; var d = dayDiff(c.nextDueAt); return d == null || d <= 0; }
+  function isDue(c) {
+    if (isCompletedOnce(c)) return false;
+    if (!isRecurring(c)) { if (c.startDate) { var d0 = dayDiff(c.startDate); if (d0 != null && d0 > 0) return false; } return true; }
+    var d = dayDiff(c.nextDueAt); return d == null || d <= 0;
+  }
+  function dateNumber(ymd) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(ymd || ''));
+    return m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) / 86400000 : null;
+  }
+  function previousChoreOccurrence(c) {
+    if (!c.startDate || !c.nextDueAt || c.nextDueAt <= c.startDate) return '';
+    var d = new Date(dateNumber(c.nextDueAt) * 86400000);
+    var a = new Date(dateNumber(c.startDate) * 86400000);
+    if (c.frequency === 'monthly') {
+      for (var n = 0; n < 2; n++) {
+        var y = d.getUTCFullYear(), mo = d.getUTCMonth() - n;
+        var last = new Date(Date.UTC(y, mo + 1, 0)).getUTCDate();
+        var o = new Date(Date.UTC(y, mo, Math.min(a.getUTCDate(), last)));
+        if (o < d) return o.toISOString().slice(0, 10);
+      }
+    }
+    var k = { daily: 1, every2: 2, every3: 2 + 1, weekly: 7, biweekly: 14 }[c.frequency];
+    if (!k) return '';
+    var diff = dateNumber(c.nextDueAt) - dateNumber(c.startDate);
+    var idx = Math.ceil(diff / k) - 1;
+    if (idx < 0) return '';
+    return new Date((dateNumber(c.startDate) + idx * k) * 86400000).toISOString().slice(0, 10);
+  }
+  // v21: each anchored occurrence can be completed once, including a little early.
+  function isWaitingNext(c) {
+    if (!(isRecurring(c) && c.startDate && c.lastDoneAt && c.lastDoneAt !== localToday() && dayDiff(c.nextDueAt) > 0)) return false;
+    var windows = { daily: 0, every2: 1, every3: 1, weekly: 3, biweekly: 3, monthly: 5 };
+    if (dayDiff(c.nextDueAt) > (windows[c.frequency] || 0)) return true;
+    var prev = previousChoreOccurrence(c);
+    return !!prev && localToday() <= prev;
+  }
   function whoLabel(c) { return c.assignedTo ? c.assignedTo : 'Anyone'; }
   // Color for a person's badge, based on their position in the household member list (no built-in names).
   function memberColorClass(name) {
@@ -454,8 +537,18 @@
   function dueBadge(c) {
     if (isCompletedOnce(c)) return '<span class="due done">Completed' + (c.lastDoneAt ? ' ' + esc(shortDate(c.lastDoneAt)) : '') + '</span>';
     if (isDoneRecurring(c)) return '<span class="due done">Done today' + (c.nextDueAt ? ' &middot; next due ' + esc(shortDate(c.nextDueAt)) : '') + '</span>';
-    if (!isRecurring(c)) return '';
+    if (!isRecurring(c)) {
+      if (!c.startDate) return '';
+      var d1 = dayDiff(c.startDate);
+      if (d1 == null) return '';
+      if (d1 < 0) return '<span class="due over">Overdue &middot; ' + esc(shortDate(c.startDate)) + '</span>';
+      if (d1 === 0) return '<span class="due today">Due today</span>';
+      if (d1 === 1) return '<span class="due soon">Due tomorrow</span>';
+      return '<span class="due">Upcoming &middot; ' + esc(shortDate(c.startDate)) + '</span>';
+    }
+    if (isWaitingNext(c)) return '<span class="due">Next due ' + esc(shortDate(c.nextDueAt)) + '</span>';
     var d = dayDiff(c.nextDueAt);
+    if (d != null && d > 0 && c.startDate && !c.lastDoneAt) return '<span class="due">Upcoming &middot; ' + esc(shortDate(c.nextDueAt)) + '</span>';
     if (d == null) return '';
     if (d < 0) return '<span class="due over">Overdue &middot; ' + esc(shortDate(c.nextDueAt)) + '</span>';
     if (d === 0) return '<span class="due today">Due today</span>';
@@ -493,15 +586,16 @@
     return true;
   }
   function choreSortKey(c) {
-    if (!isRecurring(c)) return [1, ''];
+    if (!isRecurring(c)) return [1, c.startDate || ''];
     return [0, c.nextDueAt || '0000'];
   }
 
   function choreCardHtml(c, dis) {
     var doneNow = isDoneRecurring(c) || isCompletedOnce(c);
+    var waiting = isWaitingNext(c);
     var canUndo = doneNow && c.hasPrev;
     return '<div class="chore' + (doneNow ? ' isdone' : '') + (isRecurring(c) && !doneNow && dayDiff(c.nextDueAt) < 0 ? ' overdue' : '') + '" data-id="' + esc(c.id) + '">' +
-      '<button type="button" class="chk cdone" data-cact="done" aria-label="' + (doneNow ? 'Done: ' : 'Mark done: ') + esc(c.name) + '"' + (dis || (doneNow && !canUndo) ? ' disabled' : '') + '>' + (doneNow ? '&#10003;' : '') + '</button>' +
+      '<button type="button" class="chk cdone" data-cact="done" aria-label="' + (doneNow ? 'Done: ' : 'Mark done: ') + esc(c.name) + '"' + (dis || (doneNow && !canUndo) || waiting ? ' disabled' : '') + '>' + (doneNow ? '&#10003;' : '') + '</button>' +
       '<div class="choremain" data-cact="detail">' +
       '<div class="chorename">' + esc(c.name) + '</div>' +
       '<div class="meta"><span class="member' + memberClass(c) + '">&#128100; ' + esc(whoLabel(c)) + '</span>' +
@@ -510,6 +604,7 @@
       '<span class="freq">' + esc(freqLabel(c.frequency)) + '</span>' + '<span class="ptsbadge">&#9201; ' + choreMinutes(c) + ' min &middot; ' + chorePoints(c) + ' pts</span>' + choreStreakBadge(c) + dueBadge(c) + '</div>' +
       (currentUser() && !c.assignedTo && !doneNow ? '<button type="button" class="claimbtn" data-cact="claim"' + dis + '>&#9995; Claim</button>' : '') +
       (canUndo ? '<button type="button" class="undobtn" data-cact="undo"' + dis + '>Undo</button>' : '') +
+      (!doneNow ? '<button type="button" class="urgentbtn' + (c.urgent ? ' on' : '') + '" data-cact="urgent"' + dis + '>' + (c.urgent ? 'Remove urgent' : 'Mark urgent') + '</button>' : '') +
       (isCompletedOnce(c) && !c.hasPrev ? '<button type="button" class="undobtn" data-cact="uncomplete"' + dis + '>Move back to To Do</button>' : '') +
       '</div><span class="chev" aria-hidden="true">&#8250;</span></div>';
   }
@@ -537,12 +632,18 @@
       if (ka[1] !== kb[1]) return ka[1] < kb[1] ? -1 : 1;
       return norm(a.name).localeCompare(norm(b.name));
     });
+    var urgent = choreFilter.status === 'done' ? [] : list.filter(function (c) { return c.urgent && !isCompletedOnce(c); });
+    var urgentIds = {};
+    urgent.forEach(function (c) { urgentIds[c.id] = true; });
+    renderUrgentSection(urgent, dis);
+    active = active.filter(function (c) { return !urgentIds[c.id]; });
     var html = '';
     if (!list.length) html = '<div class="empty">No chores yet.<br>Add one above or tap + Add Chore.</div>' + starterChipsHtml();
     else if (!shown.length) html = '<div class="empty">No chores match these filters.</div>';
     else {
       html += active.map(function (c) { return choreCardHtml(c, dis); }).join('');
       if (completed.length) html += '<div class="shopsec">Completed (' + completed.length + ')</div>' + completed.map(function (c) { return choreCardHtml(c, dis); }).join('');
+      if (!active.length && !completed.length && urgent.length) html = '';
     }
     $('choreList').innerHTML = html;
     var anyCompleted = list.some(isCompletedOnce);
@@ -589,7 +690,7 @@
     var name = $('choreQuickName').value.trim();
     if (!name) { $('choreQuickName').focus(); return; }
     if (!online) { toast('Offline - connect to the PC to change chores'); return; }
-    api('POST', '/api/chores', { name: name, frequency: 'once', assignedTo: '' }).then(function () { $('choreQuickName').value = ''; toast('Added "' + name + '"'); return load(); }).catch(choreFail);
+    api('POST', '/api/chores', { name: name, frequency: 'once', assignedTo: '', startDate: localToday() }).then(function () { $('choreQuickName').value = ''; toast('Added "' + name + '"'); return load(); }).catch(choreFail);
   });
   $('clearCompletedBtn').addEventListener('click', function () {
     if (!online) { toast('Offline - connect to the PC to change chores'); return; }
@@ -624,7 +725,7 @@
   $('choreStarters').addEventListener('click', function (e) {
     var b = e.target.closest('[data-starter]'); if (!b) return;
     var s = STARTERS[Number(b.getAttribute('data-starter'))];
-    $('cName').value = s.name; fillRoomSelect(s.room); $('cCat').value = s.category; $('cFreq').value = s.frequency; if (s.minutes) setChoreMinutes(s.minutes);
+    $('cName').value = s.name; fillRoomSelect(s.room); $('cCat').value = s.category; $('cFreq').value = s.frequency; updateStartHint(); if (s.minutes) setChoreMinutes(s.minutes);
   });
   function openChoreSheet(c, preset) {
     editingChoreId = c ? c.id : null;
@@ -640,6 +741,11 @@
     $('cNotes').value = c ? (c.notes || '') : '';
     setChoreMinutes(c ? choreMinutes(c) : (preset && preset.minutes != null ? preset.minutes : 15));
     $('choreDeleteBtn').hidden = !c;
+    if (c) $('cStart').value = c.startDate || '';
+    else $('cStart').value = localToday();
+    $('cStart').dataset.legacy = c && !c.startDate ? '1' : '';
+    $('cUrgent').checked = !!(c && c.urgent);
+    updateStartHint();
     $('choreSheet').hidden = false;
     if (!c && !preset) setTimeout(function () { $('cName').focus(); }, 50);
   }
@@ -653,7 +759,7 @@
     var name = $('cName').value.trim();
     if (!name) { $('cName').focus(); return; }
     var room = $('cRoom').value === '__custom__' ? ($('cRoomCustom').value.trim() || 'Whole House') : $('cRoom').value;
-    var body = { name: name, room: room, category: $('cCat').value, frequency: $('cFreq').value, assignedTo: $('cWho').value, notes: $('cNotes').value.trim(), estimatedMinutes: choreMinutesInput() };
+    var body = { name: name, room: room, category: $('cCat').value, frequency: $('cFreq').value, assignedTo: $('cWho').value, notes: $('cNotes').value.trim(), estimatedMinutes: choreMinutesInput(), startDate: $('cStart').value || (editingChoreId ? '' : localToday()), urgent: $('cUrgent').checked, today: localToday() };
     var p = editingChoreId ? api('PUT', '/api/chores/' + encodeURIComponent(editingChoreId), body) : api('POST', '/api/chores', body);
     p.then(function () { closeChoreSheet(); toast('Saved'); return load(); }).catch(choreFail);
   });
@@ -694,11 +800,15 @@
       rows += '<dt>Chore streak</dt><dd>' + stxt + '<div class="muted cstreaknote">Daily, every-2-day and every-3-day chores earn bonus streak XP when the same person keeps doing them on schedule (+10% XP per repeat, up to +50%). Missing a turn or someone else doing it resets the streak.</div></dd>';
     }
     if (c.lastDoneAt) rows += '<dt>Last done</dt><dd>' + esc(shortDate(c.lastDoneAt)) + '</dd>';
+    if (c.startDate) rows += '<dt>' + (isRecurring(c) ? 'Starts on' : 'Due date') + '</dt><dd>' + esc(shortDate(c.startDate)) + '</dd>';
+    rows += '<dt>Urgent</dt><dd>' + (c.urgent ? 'Yes' : 'No') + ' <button type="button" class="urgentbtn' + (c.urgent ? ' on' : '') + '" id="cdUrgent"' + (online ? '' : ' disabled') + '>' + (c.urgent ? 'Remove urgent' : 'Mark urgent') + '</button></dd>';
     rows += '<dt>Notes</dt><dd class="dnotes">' + (c.notes ? esc(c.notes) : '<span class="muted">None</span>') + '</dd>';
     $('cdGrid').innerHTML = rows;
+    var ub = $('cdUrgent');
+    if (ub) ub.addEventListener('click', function () { toggleUrgent(c); });
     var doneNow = isDoneRecurring(c) || isCompletedOnce(c);
     $('cdDone').textContent = doneNow ? (c.hasPrev ? 'Undo done' : 'Done') : 'Mark done';
-    $('cdDone').disabled = !online || (doneNow && !c.hasPrev);
+    $('cdDone').disabled = !online || (doneNow && !c.hasPrev) || (!doneNow && isWaitingNext(c));
     $('cdEdit').disabled = !online; $('cdRemove').disabled = !online;
     var claim = $('cdClaim'); claim.hidden = !(currentUser() && !c.assignedTo && !doneNow); claim.disabled = !online; claim.textContent = 'Claim for ' + (currentUser() || 'me');
     $('choreDetail').hidden = false;
@@ -1187,7 +1297,7 @@
     $(inputId).value = '';
     saveSettings({ units: units, sizeUnits: sizes, members: mem }, 'Added "' + v + '"');
   }
-  $('settingsBtn').addEventListener('click', openSettings);
+  $('settingsBtn').addEventListener('click', function () { openSettings(); });
   $('userBadge').addEventListener('click', function () { openSettings(); setTimeout(function () { var t = $('deviceUserTitle'); if (t && t.scrollIntoView) t.scrollIntoView({ block: 'start' }); }, 30); });
   $('deviceUserPills').addEventListener('click', function (e) {
     var b = e.target.closest('.userpill'); if (!b) return;
@@ -2148,7 +2258,39 @@
   });
 
   /* ---------- v16: recipes ---------- */
-  var RECIPE_CATS = ['Dinner', 'Breakfast', 'Lunch', 'Dessert', 'Baking', 'Side', 'Snack', 'Drink', 'Other'];
+  var RECIPE_CATS = ['Main', 'Dinner', 'Breakfast', 'Lunch', 'Sides', 'Dessert', 'Baking', 'Snack', 'Drink', 'Other'];
+  function isSideRecipe(r) { return !!(r && (r.category === 'Sides' || r.category === 'Side')); }
+  function displayCategory(c) { return c === 'Side' ? 'Sides' : (c || ''); }
+  function sideRecipes(excludeId) {
+    return recipes().filter(function (r) { return isSideRecipe(r) && (!excludeId || r.id !== excludeId); })
+      .sort(function (a, b) { return norm(a.name).localeCompare(norm(b.name)); });
+  }
+  function starsText(n) {
+    n = Math.max(0, Math.min(5, Math.round(Number(n) || 0)));
+    if (!n) return '';
+    return '&#9733; ' + n + '/5';
+  }
+  function toggleRecipeFavorite(id) {
+    if (!online) { toast('Offline - connect to the PC to update favorites'); return; }
+    var r = findRecipe(id); if (!r) return;
+    var next = !r.favorite;
+    api('PUT', '/api/recipes/' + encodeURIComponent(id), { favorite: next }).then(function () {
+      r.favorite = next;
+      renderRecipes();
+      renderMealPlan();
+      if (recipeDetailId === id && !$('recipeDetail').hidden) updateDetailFavBtn(r);
+      toast(next ? 'Added to Favorites' : 'Removed from Favorites');
+      return load();
+    }).catch(recipeFail);
+  }
+  function updateDetailFavBtn(r) {
+    var b = $('rdFavBtn'); if (!b) return;
+    var fav = !!(r && r.favorite);
+    b.classList.toggle('on', fav);
+    b.innerHTML = fav ? '&#9733;' : '&#9734;';
+    b.setAttribute('aria-pressed', fav ? 'true' : 'false');
+    b.title = fav ? 'Remove from favorites' : 'Mark as favorite';
+  }
   var recipeFilter = { q: '', status: 'all', cat: 'all' };
   var recipeDetailId = null;
   var editingRecipeId = null;
@@ -2225,7 +2367,8 @@
   }
   function recipeMeta(r) {
     var bits = [];
-    if (r.category) bits.push('<span class="badge cat">' + esc(r.category) + '</span>');
+    if (r.category) bits.push('<span class="badge cat">' + esc(displayCategory(r.category)) + '</span>');
+    if (r.rating > 0) bits.push('<span class="rstar">' + starsText(r.rating) + '</span>');
     if (r.servings) bits.push('<span class="badge">Serves ' + esc(r.servings) + '</span>');
     if (r.prepTime) bits.push('<span class="badge">Prep ' + esc(r.prepTime) + '</span>');
     if (r.cookTime) bits.push('<span class="badge">Cook ' + esc(r.cookTime) + '</span>');
@@ -2237,8 +2380,12 @@
     if (badge) { badge.textContent = list.length; badge.hidden = list.length === 0; }
     if (view !== 'recipes') return;
     var cats = [];
-    list.forEach(function (r) { if (r.category && cats.indexOf(r.category) < 0) cats.push(r.category); });
-    cats.sort(function (a, b) { return RECIPE_CATS.indexOf(a) - RECIPE_CATS.indexOf(b); });
+    list.forEach(function (r) { var dc = displayCategory(r.category); if (dc && cats.indexOf(dc) < 0) cats.push(dc); });
+    if (cats.indexOf('Sides') < 0) cats.push('Sides');
+    cats.sort(function (a, b) {
+      var ia = RECIPE_CATS.indexOf(a), ib = RECIPE_CATS.indexOf(b);
+      return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+    });
     if (recipeFilter.cat !== 'all' && cats.indexOf(recipeFilter.cat) < 0) recipeFilter.cat = 'all';
     $('recipeCatChips').innerHTML = cats.length > 1 ? ['<button type="button" data-c="all" class="pill' + (recipeFilter.cat === 'all' ? ' on' : '') + '">All categories</button>'].concat(cats.map(function (c) {
       return '<button type="button" data-c="' + esc(c) + '" class="pill' + (recipeFilter.cat === c ? ' on' : '') + '">' + esc(c) + '</button>';
@@ -2248,23 +2395,32 @@
     var q = norm(recipeFilter.q);
     var shown = list.filter(function (r) {
       var sum = recipeSummary(r);
+      if (recipeFilter.status === 'fav' && !r.favorite) return false;
       if (recipeFilter.status === 'ready' && !sum.ready) return false;
       if (recipeFilter.status === 'missing' && (sum.ready || !sum.total)) return false;
-      if (recipeFilter.cat !== 'all' && r.category !== recipeFilter.cat) return false;
+      if (recipeFilter.cat !== 'all' && displayCategory(r.category) !== recipeFilter.cat) return false;
       if (q) {
-        var hay = norm(r.name + ' ' + (r.category || '') + ' ' + (r.ingredients || []).map(function (g) { return g.name; }).join(' '));
+        var hay = norm(r.name + ' ' + displayCategory(r.category) + ' ' + (r.ingredients || []).map(function (g) { return g.name; }).join(' '));
         if (!q.split(/\s+/).every(function (w) { return hay.indexOf(w) >= 0; })) return false;
       }
       return true;
-    }).sort(function (a, b) { return norm(a.name).localeCompare(norm(b.name)); });
+    }).sort(function (a, b) {
+      if (!!a.favorite !== !!b.favorite) return a.favorite ? -1 : 1;
+      if ((b.rating || 0) !== (a.rating || 0)) return (b.rating || 0) - (a.rating || 0);
+      return norm(a.name).localeCompare(norm(b.name));
+    });
     var html = '';
     if (!list.length) html = '<div class="empty">No recipes yet.<br>Tap + Add Recipe to save one, and it will show which ingredients you have.</div>';
     else if (!shown.length) html = '<div class="empty">No recipes match.</div>';
     else html = shown.map(function (r) {
       var sum = recipeSummary(r);
       var meta = recipeMeta(r);
-      return '<div class="recipe" data-id="' + esc(r.id) + '"><div class="recipemain"><div class="recipename">' + esc(r.name) + '</div>' +
-        '<div class="meta">' + availPill(sum) + meta + '</div></div><span class="chev" aria-hidden="true">&#8250;</span></div>';
+      var linkedSides = (Array.isArray(r.sideIds) ? r.sideIds : []).map(findRecipe).filter(Boolean);
+      var sidesMeta = linkedSides.length ? '<span class="badge">' + linkedSides.length + ' side' + (linkedSides.length === 1 ? '' : 's') + '</span>' : '';
+      return '<div class="recipe" data-id="' + esc(r.id) + '">' +
+        '<button type="button" class="favbtn' + (r.favorite ? ' on' : '') + '" data-rfav="' + esc(r.id) + '" aria-label="Toggle favorite">' + (r.favorite ? '&#9733;' : '&#9734;') + '</button>' +
+        '<div class="recipemain"><div class="recipename">' + esc(r.name) + '</div>' +
+        '<div class="meta">' + availPill(sum) + meta + sidesMeta + '</div></div><span class="chev" aria-hidden="true">&#8250;</span></div>';
     }).join('');
     $('recipeList').innerHTML = html;
     $('addRecipeBtn').disabled = !online;
@@ -2284,7 +2440,10 @@
   function openRecipeDetail(id) {
     var r = findRecipe(id); if (!r) return;
     recipeDetailId = id;
+    pendingRestoreRecipeId = '';
+    if (view === 'recipes') saveNavState('recipes', id);
     $('rdName').textContent = r.name;
+    updateDetailFavBtn(r);
     $('rdMeta').innerHTML = recipeMeta(r);
     var sum = recipeSummary(r);
     $('rdAvail').innerHTML = '<div class="ravailrow">' + availPill(sum) +
@@ -2311,6 +2470,18 @@
     var missingForShop = sum.states.filter(function (x) { return x.state !== 'have' && x.state !== 'ignored' && !onShoppingByName(x.item ? x.item.name : x.ing.name, x.item ? x.item.id : ''); });
     $('rdAddMissing').hidden = missingForShop.length === 0;
     $('rdAddMissing').disabled = !online;
+    var rdSidesWrap = $('rdSidesWrap');
+    if (rdSidesWrap) {
+      if (isSideRecipe(r)) {
+        rdSidesWrap.hidden = true;
+      } else {
+        var linked = (Array.isArray(r.sideIds) ? r.sideIds : []).map(findRecipe).filter(Boolean);
+        rdSidesWrap.hidden = false;
+        $('rdSides').innerHTML = linked.length ? linked.map(function (s) {
+          return '<button type="button" class="sidechip" data-openside="' + esc(s.id) + '">' + esc(s.name) + '</button>';
+        }).join('') : '<span class="muted">No sides linked yet.</span>';
+      }
+    }
     var dirs = String(r.directions || '').split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean);
     $('rdDirections').innerHTML = dirs.length ? '<ol>' + dirs.map(function (l) { return '<li>' + esc(l.replace(/^\s*(step\s*)?\d+[\.\)]\s*/i, '')) + '</li>'; }).join('') + '</ol>' : '<p class="muted">No directions yet.</p>';
     $('rdNotesWrap').hidden = !r.notes;
@@ -2375,6 +2546,7 @@
   function closeRecipeDetail() {
     $('recipeDetail').hidden = true;
     recipeDetailId = null;
+    saveNavState(view, '');
     wakeWanted = false;
     releaseRecipeWake();
   }
@@ -2404,17 +2576,36 @@
   function fillInvNames() {
     $('invNames').innerHTML = (state.items || []).map(function (it) { return '<option value="' + esc(it.name) + '"></option>'; }).join('');
   }
+  function renderRecipeSidesPicker(selectedIds, excludeId) {
+    var wrap = $('rSidesWrap'), listEl = $('rSidesList');
+    if (!wrap || !listEl) return;
+    var cat = $('rCat').value;
+    if (cat === 'Sides' || cat === 'Side') { wrap.hidden = true; return; }
+    wrap.hidden = false;
+    var sides = sideRecipes(excludeId);
+    if (!sides.length) {
+      listEl.innerHTML = '<p class="muted" style="margin:4px 0">No recipes in the Sides category yet. Add a side recipe first to link it here.</p>';
+      return;
+    }
+    var sel = Array.isArray(selectedIds) ? selectedIds : [];
+    listEl.innerHTML = sides.map(function (s) {
+      var chk = sel.indexOf(s.id) >= 0;
+      return '<label class="sidecheck' + (chk ? ' on' : '') + '"><input type="checkbox" value="' + esc(s.id) + '"' + (chk ? ' checked' : '') + '><span>' + esc(s.name) + '</span></label>';
+    }).join('');
+  }
   function openRecipeSheet(r) {
     editingRecipeId = r ? r.id : null;
     $('recipeSheetTitle').textContent = r ? 'Edit Recipe' : 'Add Recipe';
     $('rName').value = r ? r.name : '';
     $('rCat').innerHTML = '<option value="">(none)</option>' + RECIPE_CATS.map(function (c) { return '<option value="' + c + '">' + c + '</option>'; }).join('');
-    $('rCat').value = r && r.category ? r.category : '';
+    $('rCat').value = r && r.category ? displayCategory(r.category) : '';
     $('rServings').value = r ? (r.servings || '') : '';
     $('rPrep').value = r ? (r.prepTime || '') : '';
     $('rCook').value = r ? (r.cookTime || '') : '';
     $('rDirections').value = r ? (r.directions || '') : '';
     $('rNotes').value = r ? (r.notes || '') : '';
+    if ($('rFav')) $('rFav').checked = !!(r && r.favorite);
+    renderRecipeSidesPicker(r && r.sideIds ? r.sideIds : [], r ? r.id : '');
     var ings = r && Array.isArray(r.ingredients) && r.ingredients.length ? r.ingredients : [{}, {}, {}];
     $('rIngRows').innerHTML = ings.map(ingRowHtml).join('');
     fillInvNames();
@@ -2428,8 +2619,24 @@
     else { setOnline(false); render(); }
   }
   $('recipeList').addEventListener('click', function (e) {
+    var fav = e.target.closest('[data-rfav]');
+    if (fav) { e.stopPropagation(); toggleRecipeFavorite(fav.getAttribute('data-rfav')); return; }
     var card = e.target.closest('.recipe'); if (!card) return;
     openRecipeDetail(card.getAttribute('data-id'));
+  });
+  if ($('rdFavBtn')) $('rdFavBtn').addEventListener('click', function () { if (recipeDetailId) toggleRecipeFavorite(recipeDetailId); });
+  if ($('rdEditSides')) $('rdEditSides').addEventListener('click', function () {
+    var r = findRecipe(recipeDetailId); if (!r) return;
+    closeRecipeDetail(); openRecipeSheet(r);
+    setTimeout(function () { var w = $('rSidesWrap'); if (w) w.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 80);
+  });
+  $('rCat').addEventListener('change', function () {
+    var cur = [];
+    if ($('rSidesList')) $('rSidesList').querySelectorAll('input[type="checkbox"]:checked').forEach(function (cb) { cur.push(cb.value); });
+    renderRecipeSidesPicker(cur, editingRecipeId || '');
+  });
+  if ($('rSidesList')) $('rSidesList').addEventListener('change', function (e) {
+    var lbl = e.target.closest('.sidecheck'); if (lbl) lbl.classList.toggle('on', e.target.checked);
   });
   $('recipeSearch').addEventListener('input', function () { recipeFilter.q = $('recipeSearch').value; renderRecipes(); });
   $('recipeStatusChips').addEventListener('click', function (e) { var b = e.target.closest('button'); if (!b) return; recipeFilter.status = b.getAttribute('data-v'); renderRecipes(); });
@@ -2439,6 +2646,8 @@
   $('rdClose').addEventListener('click', closeRecipeDetail);
   $('recipeDetail').addEventListener('click', function (e) {
     if (e.target === $('recipeDetail')) { closeRecipeDetail(); return; }
+    var sideBtn = e.target.closest('[data-openside]');
+    if (sideBtn) { openRecipeDetail(sideBtn.getAttribute('data-openside')); return; }
     var b = e.target.closest('[data-rlist]'); if (!b) return;
     var r = findRecipe(recipeDetailId); if (!r) return;
     var x = recipeIngredientStates(r)[Number(b.getAttribute('data-rlist'))];
@@ -2487,7 +2696,19 @@
       if (exact) pid = exact.id;
       ings.push({ name: n, amount: row.querySelector('.riamt').value.trim(), pantryItemId: pid });
     });
-    var body = { name: name, category: $('rCat').value, servings: $('rServings').value.trim(), prepTime: $('rPrep').value.trim(), cookTime: $('rCook').value.trim(), ingredients: ings, directions: $('rDirections').value.trim(), notes: $('rNotes').value.trim() };
+    var sideIds = [];
+    if ($('rSidesList') && $('rCat').value !== 'Sides') {
+      $('rSidesList').querySelectorAll('input[type="checkbox"]:checked').forEach(function (cb) { sideIds.push(cb.value); });
+    }
+    var existingR = editingRecipeId ? findRecipe(editingRecipeId) : null;
+    var body = {
+      name: name, category: $('rCat').value, servings: $('rServings').value.trim(),
+      prepTime: $('rPrep').value.trim(), cookTime: $('rCook').value.trim(),
+      ingredients: ings, directions: $('rDirections').value.trim(), notes: $('rNotes').value.trim(),
+      favorite: $('rFav') ? $('rFav').checked : false,
+      rating: existingR ? (existingR.rating || 0) : 0,
+      sideIds: sideIds
+    };
     $('recipeSave').disabled = true;
     var req = editingRecipeId ? api('PUT', '/api/recipes/' + encodeURIComponent(editingRecipeId), body) : api('POST', '/api/recipes', body);
     req.then(function (saved) {
@@ -2497,7 +2718,987 @@
     }).catch(recipeFail).then(function () { $('recipeSave').disabled = false; });
   });
 
-  if ('serviceWorker' in navigator) { window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () {}); }); }
+
+  /* ---------- v21: start dates, urgent chores, notifications ---------- */
+  function updateStartHint() {
+    var f = $('cFreq').value;
+    var h = $('cStartHint');
+    if (!h) return;
+    if (f === 'once') h.textContent = 'The day this chore is due. Leave blank for no due date.';
+    else if ($('cStart').dataset.legacy === '1') h.textContent = 'Pick a date to start a fixed repeating cycle. A weekly chore started on a Thursday stays on Thursdays. Leave blank to keep this chore\'s current schedule.';
+    else h.textContent = 'The day this chore is first due. It repeats from this date, so a weekly chore started on a Thursday stays on Thursdays.';
+    $('cStartText').textContent = f === 'once' ? 'Due date' : 'Starts on';
+  }
+  $('cFreq').addEventListener('change', updateStartHint);
+
+  function toggleUrgent(c) {
+    if (!online) { toast('Offline - connect to the PC to change chores'); return; }
+    api('POST', '/api/chores/' + encodeURIComponent(c.id) + '/urgent', { urgent: !c.urgent }).then(function () {
+      toast(!c.urgent ? 'Marked urgent' : 'No longer urgent');
+      return load();
+    }).then(function () {
+      if (!$('choreDetail').hidden && choreDetailId === c.id) openChoreDetail(c.id);
+    }).catch(choreFail);
+  }
+
+  function otherMembers(me) {
+    return members().filter(function (m) { return !me || m.toLowerCase() !== me.toLowerCase(); });
+  }
+  function notifyLabel() {
+    var me = currentUser();
+    var others = otherMembers(me);
+    if (me && others.length === 1) return 'Notify ' + others[0];
+    return 'Notify';
+  }
+
+  var notifyBusy = {};
+  var notifyResults = {};
+  var notifyUntil = {};
+  function renderUrgentSection(list, dis) {
+    var box = $('urgentSection');
+    if (!box) return;
+    if (!list.length) { box.hidden = true; box.innerHTML = ''; return; }
+    box.hidden = false;
+    var html = '<div class="urgenthead">&#9888; Urgent <span class="tbadge">' + list.length + '</span></div>';
+    html += list.map(function (c) {
+      var busy = notifyBusy[c.id] || (notifyUntil[c.id] && notifyUntil[c.id] > Date.now());
+      return '<div class="urgentitem" data-id="' + esc(c.id) + '">' + choreCardHtml(c, dis) +
+        '<div class="notifyrow"><button type="button" class="btn primary notifybtn" data-notify="' + esc(c.id) + '"' + (dis || (busy ? ' disabled' : '')) + '>' + esc(notifyLabel()) + '</button><span class="notifyresult muted" role="status" data-notifyresult="' + esc(c.id) + '">' + esc(notifyResults[c.id] || '') + '</span></div></div>';
+    }).join('');
+    box.innerHTML = html;
+  }
+
+  function setNotifyResult(id, text) {
+    notifyResults[id] = text;
+    var el = document.querySelector('[data-notifyresult="' + id + '"]');
+    if (el) el.textContent = text;
+    toast(text);
+  }
+  function updateNotifyButton(id) {
+    var el = document.querySelector('[data-notify="' + id + '"]');
+    if (el) el.disabled = !online || !!notifyBusy[id] || !!(notifyUntil[id] && notifyUntil[id] > Date.now());
+  }
+  function sendNotify(id, from, to) {
+    if (notifyBusy[id] || (notifyUntil[id] && notifyUntil[id] > Date.now())) return;
+    notifyBusy[id] = true;
+    updateNotifyButton(id);
+    var body = { from: from };
+    if (to) body.to = to;
+    var wait = 1500;
+    api('POST', '/api/chores/' + encodeURIComponent(id) + '/notify', body, 25000).then(function (r) {
+      var who = (r && r.to) || to || 'them';
+      if (r && r.result === 'accepted') {
+        wait = 60000;
+        var text = 'Notification accepted for sending to ' + who + '.';
+        if (r.failed) text += ' It could not be sent to ' + r.failed + (r.failed === 1 ? ' other phone.' : ' other phones.');
+        setNotifyResult(id, text);
+      } else if (r && r.result === 'nophone') setNotifyResult(id, who + ' has no phone set up for notifications yet.');
+      else setNotifyResult(id, 'Could not send the notification to ' + who + '.');
+    }).catch(function (e) {
+      if (e.status === 429) { wait = 60000; setNotifyResult(id, e.message || 'Already sent a moment ago.'); }
+      else if (e.status) {
+        if (e.status === 502) wait = 5000;
+        setNotifyResult(id, 'Could not send the notification: ' + e.message);
+      }
+      else setNotifyResult(id, 'Could not confirm the notification was sent. Check the connection to the PC.');
+    }).then(function () {
+      notifyBusy[id] = false;
+      notifyUntil[id] = Date.now() + wait;
+      updateNotifyButton(id);
+      setTimeout(function () { updateNotifyButton(id); }, wait + 20);
+    });
+  }
+  function askWho(title, text, choices, onPick) {
+    var sheet = $('whoNotifySheet');
+    $('whoNotifyTitle').textContent = title;
+    $('whoNotifyText').textContent = text;
+    $('whoNotifyBtns').innerHTML = choices.map(function (m) { return '<button type="button" class="btn secondary whobtn" data-who="' + esc(m) + '">' + esc(m) + '</button>'; }).join('');
+    sheet.hidden = false;
+    $('whoNotifyBtns').onclick = function (e) {
+      var b = e.target.closest('[data-who]'); if (!b) return;
+      sheet.hidden = true;
+      onPick(b.getAttribute('data-who'));
+    };
+  }
+  function startNotify(id) {
+    var me = currentUser();
+    if (!me) {
+      askWho('Who is sending?', 'Pick your name so the notification goes to the other person.', members(), function (who) {
+        var others = otherMembers(who);
+        if (others.length === 1) sendNotify(id, who, others[0]);
+        else if (others.length > 1) askWho('Notify who?', 'Choose who should get this notification.', others, function (to) { sendNotify(id, who, to); });
+        else toast('There is no one else in the household to notify.');
+      });
+      return;
+    }
+    var others = otherMembers(me);
+    if (others.length === 1) sendNotify(id, me, others[0]);
+    else if (others.length > 1) askWho('Notify who?', 'Choose who should get this notification.', others, function (to) { sendNotify(id, me, to); });
+    else toast('There is no one else in the household to notify.');
+  }
+
+  $('urgentSection').addEventListener('click', function (e) {
+    var nb = e.target.closest('[data-notify]');
+    if (nb) { startNotify(nb.getAttribute('data-notify')); return; }
+    var sb = e.target.closest('[data-starter]');
+    if (sb) return;
+    var t = e.target.closest('[data-cact]'); if (!t) return;
+    var card = t.closest('.chore'); if (!card) return;
+    var c = findChore(card.getAttribute('data-id')); if (!c) return;
+    var act = t.getAttribute('data-cact');
+    if (act === 'detail') openChoreDetail(c.id);
+    else if (act === 'urgent') toggleUrgent(c);
+    else if (act === 'done') {
+      if (isDoneRecurring(c) || isCompletedOnce(c)) { if (c.hasPrev) undoChoreDone(c, 'undo'); return; }
+      if (isWaitingNext(c)) return;
+      markChoreDone(c);
+    } else if (act === 'claim') claimChore(c);
+    else if (act === 'undo') undoChoreDone(c, 'undo');
+    else if (act === 'uncomplete') undoChoreDone(c, 'uncomplete');
+  });
+  $('choreList').addEventListener('click', function (e) {
+    var t = e.target.closest('[data-cact="urgent"]'); if (!t) return;
+    var card = t.closest('.chore'); if (!card) return;
+    var c = findChore(card.getAttribute('data-id')); if (!c) return;
+    toggleUrgent(c);
+  });
+  $('whoNotifyCancel').addEventListener('click', function () { $('whoNotifySheet').hidden = true; });
+
+  /* notifications on this phone */
+  function b64ToBytes(s) {
+    var pad = '='.repeat((4 - s.length % 4) % 4);
+    var raw = atob((s + pad).replace(/-/g, '+').replace(/_/g, '/'));
+    var out = new Uint8Array(raw.length);
+    for (var i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+    return out;
+  }
+  function isIos() { return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); }
+  function isStandalone() { return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true; }
+  function pushSupported() { return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window; }
+  function setNotifyStatus(t) { var el = $('notifyStatus'); if (el) el.textContent = t; }
+  var blockedNotifyText = 'Notifications are blocked for Household Manager. Allow them in your phone or browser settings, then close and reopen the app. On Android, open Chrome, tap the three-dot menu > Settings > Site settings > Notifications, and allow this site; also check Android Settings > Apps > Chrome (or Household Manager) > Notifications. On iPhone, open Settings > Notifications > Household Manager and turn on Allow Notifications.';
+  var pushChain = Promise.resolve();
+  var pushBusy = false;
+  function queuePush(fn) {
+    var next = pushChain.then(fn, fn);
+    pushChain = next.catch(function () {});
+    return next;
+  }
+  function getPushSub() {
+    return navigator.serviceWorker.ready.then(function (reg) { return reg.pushManager.getSubscription(); });
+  }
+  function savePushSub(sub, person) {
+    var json = sub.toJSON ? sub.toJSON() : {};
+    var body = { endpoint: sub.endpoint, person: person };
+    if (json.keys) body.keys = json.keys;
+    return api('POST', '/api/push/subscribe', body);
+  }
+  var notifyRefreshSeq = 0;
+  function refreshNotifySettings() {
+    var seq = ++notifyRefreshSeq;
+    var onBtn = $('notifyOnBtn'), offBtn = $('notifyOffBtn'), testBtn = $('notifyTestBtn');
+    if (!onBtn) return;
+    onBtn.hidden = false; offBtn.hidden = true; testBtn.hidden = true;
+    if (isIos() && !isStandalone()) {
+      setNotifyStatus('On iPhone (iOS 16.4 or later), notifications only work after Household Manager is added to the Home Screen. In Safari, tap Share, then Add to Home Screen, then open it from the Home Screen icon and turn notifications on here.');
+      onBtn.hidden = true;
+      return;
+    }
+    if (!window.isSecureContext) { setNotifyStatus('Notifications need the secure https address.'); onBtn.hidden = true; return; }
+    if (!pushSupported()) { setNotifyStatus('This browser cannot receive notifications.'); onBtn.hidden = true; return; }
+    if (Notification.permission === 'denied') {
+      setNotifyStatus(blockedNotifyText);
+      onBtn.hidden = true;
+      getPushSub().then(function (sub) {
+        if (seq !== notifyRefreshSeq || !sub) return;
+        return api('POST', '/api/push/status', { endpoint: sub.endpoint }).then(function (st) {
+          if (seq === notifyRefreshSeq && st && st.subscribed) offBtn.hidden = false;
+        });
+      }).catch(function () {});
+      return;
+    }
+    var me = currentUser();
+    pushChain.then(getPushSub).then(function (sub) {
+      if (seq !== notifyRefreshSeq) return;
+      if (!sub) {
+        setNotifyStatus(me ? 'Notifications are off on this phone.' : "Notifications are off. Pick who is using this phone first, under Who's using this device?");
+        return;
+      }
+      return api('POST', '/api/push/status', { endpoint: sub.endpoint }).then(function (st) {
+        if (seq !== notifyRefreshSeq) return;
+        if (st && st.subscribed) {
+          setNotifyStatus('Notifications are on for ' + (st.person || 'this phone') + '.');
+          onBtn.hidden = true; offBtn.hidden = false; testBtn.hidden = Notification.permission !== 'granted';
+          if (!me || !st.person || st.person.toLowerCase() !== me.toLowerCase()) syncPushPerson().then(refreshNotifySettings);
+        } else {
+          setNotifyStatus('Notifications are off on this phone.');
+        }
+      });
+    }).catch(function () { if (seq === notifyRefreshSeq) setNotifyStatus('Could not check notifications on this phone.'); });
+  }
+  function syncPushPerson() {
+    if (!pushSupported()) return Promise.resolve();
+    return queuePush(function () {
+      return getPushSub().then(function (sub) {
+        var me = currentUser();
+        if (!sub) return;
+        return Promise.resolve().then(function () {
+          if (!me) return api('POST', '/api/push/unsubscribe', { endpoint: sub.endpoint });
+          if (Notification.permission !== 'granted') return;
+          return savePushSub(sub, me);
+        });
+      });
+    }).catch(function () {
+      if (!$('settingsSheet').hidden) setNotifyStatus('Could not update which person this phone receives notifications for. Check the connection to the PC.');
+    });
+  }
+
+  $('notifyOnBtn').addEventListener('click', function () {
+    var me = currentUser();
+    if (!me) {
+      var msg = "Pick who is using this phone first, under Who's using this device?";
+      setNotifyStatus(msg); toast(msg);
+      var t = $('deviceUserTitle'); if (t) t.scrollIntoView({ block: 'start' });
+      return;
+    }
+    if (!pushSupported() || pushBusy) return;
+    pushBusy = true;
+    $('notifyOnBtn').disabled = true;
+    // Request permission directly from the tap, as iPhone requires.
+    var permission;
+    try {
+      permission = new Promise(function (resolve, reject) {
+        var result = Notification.requestPermission(resolve);
+        if (result && typeof result.then === 'function') result.then(resolve, reject);
+      });
+    } catch (e) { permission = Promise.reject(e); }
+    permission.then(function (perm) {
+      if (perm !== 'granted') {
+        refreshNotifySettings();
+        if (perm === 'denied') setNotifyStatus(blockedNotifyText);
+        else setNotifyStatus('Notification permission was not granted.');
+        return;
+      }
+      return api('GET', '/api/push/key').then(function (k) {
+        return queuePush(function () {
+          return navigator.serviceWorker.ready.then(function (reg) {
+            var key = b64ToBytes(k.publicKey);
+            function subscribe() { return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }); }
+            return reg.pushManager.getSubscription().then(function (sub) {
+              if (!sub) return subscribe();
+              var current = sub.options && sub.options.applicationServerKey;
+              if (current) {
+                var arr = new Uint8Array(current);
+                if (arr.length !== key.length || arr.some(function (v, i) { return v !== key[i]; })) {
+                  var old = sub.endpoint;
+                  return sub.unsubscribe().then(function () {
+                    return api('POST', '/api/push/unsubscribe', { endpoint: old }).catch(function () {});
+                  }).then(subscribe);
+                }
+              }
+              return sub;
+            }).then(function (sub) {
+              var person = currentUser();
+              if (!person) throw new Error('Pick who is using this phone first');
+              return savePushSub(sub, person).then(function () {
+                toast('Notifications on for ' + person);
+              }).catch(function (e) {
+                return sub.unsubscribe().catch(function () {}).then(function () { throw e; });
+              });
+            });
+          });
+        });
+      }).then(function () { return pushChain; }).then(refreshNotifySettings);
+    }).catch(function (e) { setNotifyStatus('Could not turn on notifications: ' + (e && e.message ? e.message : 'error')); })
+      .then(function () { pushBusy = false; $('notifyOnBtn').disabled = false; });
+  });
+  $('notifyOffBtn').addEventListener('click', function () {
+    if (pushBusy) return;
+    pushBusy = true;
+    queuePush(function () {
+      return getPushSub().then(function (sub) {
+        if (!sub) return;
+        var ep = sub.endpoint;
+        return api('POST', '/api/push/unsubscribe', { endpoint: ep }).then(function () {
+          return sub.unsubscribe();
+        });
+      });
+    }).then(function () { toast('Notifications off on this phone'); refreshNotifySettings(); })
+      .catch(function () { setNotifyStatus('Could not turn off notifications. Check the connection to the PC and try again.'); })
+      .then(function () { pushBusy = false; });
+  });
+  $('notifyTestBtn').addEventListener('click', function () {
+    var btn = $('notifyTestBtn');
+    if (btn.disabled || pushBusy) return;
+    btn.disabled = true;
+    getPushSub().then(function (sub) {
+      if (!sub) { toast('Turn notifications on first'); refreshNotifySettings(); return; }
+      setNotifyStatus('Sending a test notification...');
+      return api('POST', '/api/push/test', { endpoint: sub.endpoint }, 25000).then(function (r) {
+        if (r && r.result === 'accepted') {
+          var text = 'Test accepted for sending to this phone.';
+          setNotifyStatus(text); toast(text);
+        } else if (r && r.result === 'expired') {
+          setNotifyStatus('This phone is no longer registered. Turn notifications on again.');
+          refreshNotifySettings();
+        } else { setNotifyStatus('The test could not be sent.'); toast('The test could not be sent.'); }
+      });
+    }).catch(function (e) {
+      var text = 'The test could not be sent' + (e && e.message ? ': ' + e.message : '');
+      setNotifyStatus(text); toast(text);
+    }).then(function () { setTimeout(function () { btn.disabled = false; }, 3000); });
+  });
+
+  var _setCurrentUser = setCurrentUser;
+  setCurrentUser = function (name) {
+    _setCurrentUser(name);
+    var change = syncPushPerson();
+    change.then(function () { if (!$('settingsSheet').hidden) refreshNotifySettings(); });
+  };
+  var _openSettings = openSettings;
+  openSettings = function () { _openSettings(); refreshNotifySettings(); };
+
+  window.addEventListener('hashchange', function () {
+    if (location.hash === '#chores') setView('chores');
+  });
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.addEventListener('message', function (e) {
+      if (e.data && e.data.type === 'open-chores') setView('chores');
+    });
+  }
+
+  if ('serviceWorker' in navigator) { window.addEventListener('load', function () {
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(function () {
+      if (!pushSupported()) return;
+      return getPushSub().then(function (sub) {
+        if (!sub) return;
+        return api('POST', '/api/push/status', { endpoint: sub.endpoint }).then(function (st) {
+          var me = currentUser();
+          if (st && st.subscribed) return syncPushPerson();
+        });
+      });
+    }).catch(function () {});
+  }); }
+
+
+  /* ---------- v22: meal plan, cooked-it pantry deduction, android back button ---------- */
+  var mpMode = 'week';
+  var mpAnchor = (function () {
+    var d = new Date();
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  })();
+  var mpPickerState = null;
+  var mpCookedMealId = null;
+  var mpCookedRating = 0;
+  var mpCookedDeductions = [];
+
+  function mpToday() {
+    var d = new Date();
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+  function mpParseYmd(s) {
+    var p = String(s || '').split('-');
+    return new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]));
+  }
+  function mpFmtYmd(d) {
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+  function mpAddDays(ymd, n) {
+    var d = mpParseYmd(ymd);
+    d.setDate(d.getDate() + n);
+    return mpFmtYmd(d);
+  }
+  function mpStartOfWeek(ymd) {
+    var d = mpParseYmd(ymd);
+    d.setDate(d.getDate() - d.getDay()); // Sunday
+    return mpFmtYmd(d);
+  }
+  function mpWeekDates(anchor) {
+    var s = mpStartOfWeek(anchor), out = [];
+    for (var i = 0; i < 7; i++) out.push(mpAddDays(s, i));
+    return out;
+  }
+  function mpFmtDayLabel(ymd) {
+    var d = mpParseYmd(ymd);
+    return d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+  }
+  function mpSlotLabel(slot) {
+    return slot === 'breakfast' ? 'Breakfast' : slot === 'lunch' ? 'Lunch' : 'Dinner';
+  }
+  function mealPlan() { return Array.isArray(state.mealPlan) ? state.mealPlan : []; }
+  function findMeal(id) { var l = mealPlan(); for (var i = 0; i < l.length; i++) if (l[i].id === id) return l[i]; return null; }
+  function mealsFor(date, slot) {
+    return mealPlan().filter(function (m) { return m.date === date && (!slot || m.slot === slot); });
+  }
+  function mealDisplayName(m) {
+    var r = m.recipeId ? findRecipe(m.recipeId) : null;
+    return r ? r.name : (m.title || 'Planned meal');
+  }
+
+  function renderMealPlan() {
+    var today = mpToday();
+    var thisWeek = mpWeekDates(today);
+    var thisWeekCount = mealPlan().filter(function (m) { return thisWeek.indexOf(m.date) >= 0; }).length;
+    var badge = $('mealBadge');
+    if (badge) { badge.textContent = thisWeekCount; badge.hidden = thisWeekCount === 0; }
+    if (view !== 'mealplan') return;
+    $('mpModeWeek').classList.toggle('on', mpMode === 'week');
+    $('mpModeMonth').classList.toggle('on', mpMode === 'month');
+    var body = $('mealPlanBody');
+    if (mpMode === 'week') {
+      var days = mpWeekDates(mpAnchor);
+      var d0 = mpParseYmd(days[0]), d6 = mpParseYmd(days[6]);
+      var sameMo = d0.getMonth() === d6.getMonth();
+      $('mpRangeLabel').textContent = d0.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' – ' +
+        d6.toLocaleDateString([], sameMo ? { day: 'numeric' } : { month: 'short', day: 'numeric' });
+      var weekMeals = mealPlan().filter(function (m) { return days.indexOf(m.date) >= 0; });
+      $('mpWeekSummary').textContent = weekMeals.length ? (weekMeals.length + ' meal' + (weekMeals.length === 1 ? '' : 's') + ' planned this week') : 'No meals planned this week';
+      $('mpBuildShop').disabled = !online || weekMeals.length === 0;
+      body.innerHTML = days.map(function (ymd) {
+        var isToday = ymd === today;
+        var dinners = mealsFor(ymd, 'dinner');
+        var breakfasts = mealsFor(ymd, 'breakfast');
+        var lunches = mealsFor(ymd, 'lunch');
+        function renderSlotCard(m) {
+          var r = m.recipeId ? findRecipe(m.recipeId) : null;
+          var sides = (Array.isArray(m.sideIds) ? m.sideIds : []).map(findRecipe).filter(Boolean);
+          var sum = r ? recipeSummary(r) : null;
+          var cooked = !!m.cookedAt;
+          var sideHtml = sides.map(function (s) { return '<span class="sidechip sm">+ ' + esc(s.name) + '</span>'; }).join('');
+          var cookedRating = m.rating > 0 ? ' ' + starsText(m.rating) : '';
+          return '<div class="mpslot ' + esc(m.slot) + (cooked ? ' cooked' : '') + '" data-mid="' + esc(m.id) + '">' +
+            '<div class="mpslothead"><span class="mpslotlbl">' + mpSlotLabel(m.slot) + '</span>' +
+            (r && r.favorite ? '<span class="rstar">&#9733; Favorite</span>' : '') +
+            (r && r.rating > 0 && !cooked ? '<span class="rstar">' + starsText(r.rating) + '</span>' : '') +
+            '</div>' +
+            '<div class="mpmealtitle" data-mpedit="' + esc(m.id) + '">' + esc(mealDisplayName(m)) + '</div>' +
+            '<div class="mpmealmeta">' + (sum ? availPill(sum) : '') + sideHtml + '</div>' +
+            (m.notes ? '<div class="mpmealnotes">' + esc(m.notes) + '</div>' : '') +
+            '<div class="mpmealbtns">' +
+            (cooked
+              ? '<span class="mpcookedtag">&#10003; Cooked' + cookedRating + '</span>'
+              : '<button type="button" class="mpbtn cook" data-mpcook="' + esc(m.id) + '"' + (online ? '' : ' disabled') + '>Cooked it</button>') +
+            (r ? '<button type="button" class="mpbtn" data-mpopen="' + esc(r.id) + '">Recipe</button>' : '') +
+            '<button type="button" class="mpbtn" data-mpedit="' + esc(m.id) + '"' + (online ? '' : ' disabled') + '>Edit</button>' +
+            '<button type="button" class="mpbtn del" data-mpdel="' + esc(m.id) + '" aria-label="Remove meal"' + (online ? '' : ' disabled') + '>&times;</button>' +
+            '</div></div>';
+        }
+        var html = '<div class="mpday' + (isToday ? ' today' : '') + '" data-date="' + ymd + '">';
+        html += '<div class="mpdayhead"><span class="mpdayname">' + esc(mpFmtDayLabel(ymd)) + '</span>' + (isToday ? '<span class="mptodaypill">Today</span>' : '') + '</div>';
+        if (breakfasts.length) html += breakfasts.map(renderSlotCard).join('');
+        if (lunches.length) html += lunches.map(renderSlotCard).join('');
+        if (dinners.length) html += dinners.map(renderSlotCard).join('');
+        else html += '<button type="button" class="mpempty" data-mpadd="' + ymd + '" data-slot="dinner"' + (online ? '' : ' disabled') + '>+ Plan dinner</button>';
+        var extras = [];
+        if (!breakfasts.length) extras.push('<button type="button" class="mpaddmini" data-mpadd="' + ymd + '" data-slot="breakfast"' + (online ? '' : ' disabled') + '>+ Breakfast</button>');
+        if (!lunches.length) extras.push('<button type="button" class="mpaddmini" data-mpadd="' + ymd + '" data-slot="lunch"' + (online ? '' : ' disabled') + '>+ Lunch</button>');
+        if (dinners.length) extras.push('<button type="button" class="mpaddmini" data-mpadd="' + ymd + '" data-slot="dinner"' + (online ? '' : ' disabled') + '>+ Another dinner</button>');
+        if (extras.length) html += '<div class="mpextras">' + extras.join('') + '</div>';
+        html += '</div>';
+        return html;
+      }).join('');
+    } else {
+      var ref = mpParseYmd(mpAnchor);
+      var yr = ref.getFullYear(), mo = ref.getMonth();
+      $('mpRangeLabel').textContent = ref.toLocaleDateString([], { month: 'long', year: 'numeric' });
+      var first = new Date(yr, mo, 1);
+      var gridStart = new Date(yr, mo, 1 - first.getDay());
+      var daysInMonth = new Date(yr, mo + 1, 0).getDate();
+      var totalCells = Math.ceil((first.getDay() + daysInMonth) / 7) * 7;
+      var moPrefix = yr + '-' + String(mo + 1).padStart(2, '0') + '-';
+      var moCount = mealPlan().filter(function (m) { return m.date.indexOf(moPrefix) === 0; }).length;
+      $('mpWeekSummary').textContent = moCount + ' meal' + (moCount === 1 ? '' : 's') + ' planned in ' + ref.toLocaleDateString([], { month: 'long' });
+      $('mpBuildShop').disabled = !online || mealPlan().filter(function (m) { return mpWeekDates(mpAnchor).indexOf(m.date) >= 0; }).length === 0;
+      var dows = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+      var cells = dows.map(function (w) { return '<div class="mpdow">' + w + '</div>'; });
+      for (var i = 0; i < totalCells; i++) {
+        var cd = new Date(gridStart.getFullYear(), gridStart.getMonth(), gridStart.getDate() + i);
+        var ymd = mpFmtYmd(cd);
+        var inMo = cd.getMonth() === mo;
+        var dayMeals = mealsFor(ymd);
+        var mealBadges = dayMeals.slice(0, 2).map(function (m) {
+          return '<div class="mpcellmeal' + (m.cookedAt ? ' cooked' : '') + '">' + esc(mealDisplayName(m)) + '</div>';
+        }).join('');
+        if (dayMeals.length > 2) mealBadges += '<div class="mpcellmore">+' + (dayMeals.length - 2) + ' more</div>';
+        cells.push('<button type="button" class="mpcell' + (inMo ? '' : ' other') + (ymd === today ? ' today' : '') + '" data-mpday="' + ymd + '">' +
+          '<span class="mpcellnum">' + cd.getDate() + '</span>' + mealBadges + '</button>');
+      }
+      body.innerHTML = '<div class="mpmonthgrid">' + cells.join('') + '</div>';
+    }
+  }
+
+  function renderPickerRecipes() {
+    if (!mpPickerState) return;
+    var q = norm($('mpSearch').value);
+    var all = recipes().filter(function (r) {
+      if (!q) return true;
+      var hay = norm(r.name + ' ' + displayCategory(r.category) + ' ' + (r.ingredients || []).map(function (g) { return g.name; }).join(' '));
+      return q.split(/\s+/).every(function (w) { return hay.indexOf(w) >= 0; });
+    });
+    function sortRec(a, b) {
+      if ((b.rating || 0) !== (a.rating || 0)) return (b.rating || 0) - (a.rating || 0);
+      return norm(a.name).localeCompare(norm(b.name));
+    }
+    var favs = all.filter(function (r) { return !!r.favorite; }).sort(sortRec);
+    var others = all.filter(function (r) { return !r.favorite; }).sort(sortRec);
+    function rowHtml(r) {
+      var sum = recipeSummary(r);
+      var on = mpPickerState.recipeId === r.id;
+      var sidesCount = (Array.isArray(r.sideIds) ? r.sideIds : []).map(findRecipe).filter(Boolean).length;
+      return '<div class="mprow' + (on ? ' on' : '') + '" role="option" aria-selected="' + (on ? 'true' : 'false') + '" data-pickr="' + esc(r.id) + '">' +
+        '<div class="mprowmain"><div class="mprowname">' + (r.favorite ? '&#9733; ' : '') + esc(r.name) + '</div>' +
+        '<div class="mprowmeta">' + availPill(sum) +
+        (r.rating > 0 ? '<span class="rstar">' + starsText(r.rating) + '</span>' : '') +
+        (r.category ? '<span class="badge">' + esc(displayCategory(r.category)) + '</span>' : '') +
+        (sidesCount ? '<span class="badge">' + sidesCount + ' side' + (sidesCount === 1 ? '' : 's') + '</span>' : '') +
+        '</div></div></div>';
+    }
+    var html = '';
+    if (favs.length) html += '<div class="mpgrp">&#9733; Favorites</div>' + favs.map(rowHtml).join('');
+    if (others.length) html += '<div class="mpgrp">' + (favs.length ? 'All recipes' : 'Recipes') + '</div>' + others.map(rowHtml).join('');
+    if (!html) html = '<div class="empty" style="padding:18px">No matching recipes.</div>';
+    $('mpRecipeList').innerHTML = html;
+  }
+
+  function renderPickerSides() {
+    if (!mpPickerState) return;
+    var sides = sideRecipes(mpPickerState.recipeId);
+    var wrap = $('mpSidesWrap');
+    if (!sides.length) { wrap.hidden = true; return; }
+    wrap.hidden = false;
+    var sel = mpPickerState.sideIds || [];
+    $('mpSidesList').innerHTML = sides.map(function (s) {
+      var chk = sel.indexOf(s.id) >= 0;
+      return '<label class="sidecheck' + (chk ? ' on' : '') + '"><input type="checkbox" value="' + esc(s.id) + '"' + (chk ? ' checked' : '') + '><span>' + esc(s.name) + '</span></label>';
+    }).join('');
+  }
+
+  function openMealPicker(date, slot, existing) {
+    mpPickerState = {
+      id: existing ? existing.id : null,
+      date: existing ? existing.date : date,
+      slot: existing ? existing.slot : (slot || 'dinner'),
+      recipeId: existing ? (existing.recipeId || '') : '',
+      sideIds: existing && Array.isArray(existing.sideIds) ? existing.sideIds.slice() : []
+    };
+    $('mpPickerTitle').textContent = (existing ? 'Edit ' : 'Plan ') + mpSlotLabel(mpPickerState.slot) + ' · ' + mpFmtDayLabel(mpPickerState.date);
+    $('mpSearch').value = '';
+    $('mpCustomTitle').value = (existing && !existing.recipeId) ? (existing.title || '') : '';
+    $('mpNotes').value = existing ? (existing.notes || '') : '';
+    $('mpDelete').hidden = !existing;
+    renderPickerRecipes();
+    renderPickerSides();
+    $('mealPickerSheet').hidden = false;
+  }
+  function closeMealPicker() { $('mealPickerSheet').hidden = true; mpPickerState = null; }
+
+  function buildWeekShoppingList() {
+    if (!online) { toast('Offline - connect to the PC to update the shopping list'); return; }
+    var days = mpWeekDates(mpAnchor);
+    var meals = mealPlan().filter(function (m) { return days.indexOf(m.date) >= 0 && !m.cookedAt; });
+    if (!meals.length) { toast('No upcoming meals planned for this week'); return; }
+    var recipeList = [];
+    var seenR = {};
+    meals.forEach(function (m) {
+      if (m.recipeId && !seenR[m.recipeId]) { var r = findRecipe(m.recipeId); if (r) { seenR[m.recipeId] = true; recipeList.push(r); } }
+      (Array.isArray(m.sideIds) ? m.sideIds : []).forEach(function (sid) {
+        if (!seenR[sid]) { var sr = findRecipe(sid); if (sr) { seenR[sid] = true; recipeList.push(sr); } }
+      });
+    });
+    if (!recipeList.length) { toast('Planned meals have no linked recipes to check'); return; }
+    var toAdd = [];
+    var seenKey = {};
+    var alreadyOn = 0;
+    recipeList.forEach(function (r) {
+      recipeIngredientStates(r).forEach(function (x) {
+        if (x.state === 'ignored' || x.state === 'have' || x.state === 'low') return;
+        var nm = x.item ? x.item.name : x.ing.name;
+        var pid = x.item ? x.item.id : '';
+        var key = pid ? ('id:' + pid) : ('n:' + norm(nm));
+        if (seenKey[key]) return;
+        seenKey[key] = true;
+        if (onShoppingByName(nm, pid)) { alreadyOn++; return; }
+        toAdd.push({ name: nm, pantryItemId: pid, qty: x.ing.amount || '' });
+      });
+    });
+    if (!toAdd.length) {
+      toast(alreadyOn ? ('All ' + alreadyOn + ' missing ingredient' + (alreadyOn === 1 ? ' is' : 's are') + ' already on the shopping list') : 'You already have everything for this week\'s meals!');
+      return;
+    }
+    $('mpBuildShop').disabled = true;
+    var added = 0, dup = alreadyOn;
+    var chain = Promise.resolve();
+    toAdd.forEach(function (item) {
+      chain = chain.then(function () {
+        return api('POST', '/api/shopping', item).then(function (res) {
+          if (res && res.duplicate) dup++; else added++;
+        });
+      });
+    });
+    chain.then(function () { return load(); }).then(function () {
+      toast(added ? ('Added ' + added + ' missing ingredient' + (added === 1 ? '' : 's') + ' to Shopping' + (dup ? ' (' + dup + ' already on list)' : '')) : 'Already on the shopping list');
+    }).catch(shopFail).then(function () { $('mpBuildShop').disabled = false; });
+  }
+
+  /* Smart quantity parser & unit converter for Cooked it */
+  function parseAmount(raw) {
+    var s = String(raw || '').trim().toLowerCase();
+    if (!s) return null;
+    if (/to taste|as needed|pinch|dash|optional|splash|handful|for serving/.test(s)) return null;
+    var uni = { '½': ' 1/2', '¼': ' 1/4', '¾': ' 3/4', '⅓': ' 1/3', '⅔': ' 2/3', '⅛': ' 1/8', '⅜': ' 3/8', '⅝': ' 5/8', '⅞': ' 7/8' };
+    Object.keys(uni).forEach(function (k) { s = s.split(k).join(uni[k]); });
+    s = s.replace(/^about\s+|^approx\.?\s+|^~\s*/i, '').trim();
+    var m = s.match(/^(\d+(?:\.\d+)?)\s+(\d+)\/(\d+)(.*)$/);
+    var qty = null, rest = '';
+    if (m) { qty = Number(m[1]) + Number(m[2]) / Number(m[3]); rest = m[4]; }
+    else if ((m = s.match(/^(\d+)\/(\d+)(.*)$/))) { qty = Number(m[1]) / Number(m[2]); rest = m[3]; }
+    else if ((m = s.match(/^(\d+(?:\.\d+)?)\s*(?:-|to)\s*(\d+(?:\.\d+)?)(.*)$/))) { qty = (Number(m[1]) + Number(m[2])) / 2; rest = m[3]; }
+    else if ((m = s.match(/^(\d+(?:\.\d+)?)(.*)$/))) { qty = Number(m[1]); rest = m[2]; }
+    if (qty === null || !isFinite(qty) || qty <= 0) return null;
+    var u = rest.trim().replace(/^\([^)]*\)\s*/, '').split(/[\s,;]+/)[0] || '';
+    return { qty: qty, unit: normUnit(u) };
+  }
+  function normUnit(u) {
+    u = String(u || '').toLowerCase().replace(/\.$/, '');
+    if (/^(c|cup|cups)$/.test(u)) return 'cup';
+    if (/^(tbsp|tbs|tablespoon|tablespoons)$/.test(u)) return 'tbsp';
+    if (/^(tsp|teaspoon|teaspoons)$/.test(u)) return 'tsp';
+    if (/^(floz|fl|fluid)$/.test(u)) return 'floz';
+    if (/^(pt|pint|pints)$/.test(u)) return 'pt';
+    if (/^(qt|quart|quarts)$/.test(u)) return 'qt';
+    if (/^(gal|gallon|gallons)$/.test(u)) return 'gal';
+    if (/^(lb|lbs|pound|pounds)$/.test(u)) return 'lb';
+    if (/^(oz|ounce|ounces)$/.test(u)) return 'oz';
+    if (/^(can|cans)$/.test(u)) return 'can';
+    if (/^(pack|packs|pkg|package|packages)$/.test(u)) return 'pack';
+    if (/^(box|boxes)$/.test(u)) return 'box';
+    if (/^(bag|bags)$/.test(u)) return 'bag';
+    if (/^(jar|jars)$/.test(u)) return 'jar';
+    if (/^(bottle|bottles)$/.test(u)) return 'bottle';
+    if (/^(loaf|loaves)$/.test(u)) return 'loaf';
+    if (/^(slice|slices)$/.test(u)) return 'slice';
+    if (/^(clove|cloves)$/.test(u)) return 'clove';
+    if (/^(stalk|stalks)$/.test(u)) return 'stalk';
+    if (/^(head|heads)$/.test(u)) return 'head';
+    if (/^(each|ea|whole|piece|pieces|ct|count|egg|eggs|large|medium|small)$/.test(u)) return 'each';
+    return u;
+  }
+  var VOL_IN_TSP = { tsp: 1, tbsp: 3, floz: 6, cup: 48, pt: 96, qt: 192, gal: 768 };
+  var WT_IN_OZ = { oz: 1, lb: 16 };
+  function cupsPerLbForItem(name) {
+    var n = norm(name);
+    if (n.indexOf('powdered sugar') >= 0 || n.indexOf('confectioner') >= 0) return 3.75;
+    if (n.indexOf('sugar') >= 0) return 2.25;
+    if (n.indexOf('flour') >= 0) return 3.75;
+    if (n.indexOf('rice') >= 0) return 2.35;
+    return null;
+  }
+  function convertUnit(qty, fromU, toU, itemName) {
+    if (!fromU && (!toU || toU === 'each')) return qty;
+    if (fromU === 'each' && (!toU || toU === 'each')) return qty;
+    if (fromU === toU && fromU) return qty;
+    if (VOL_IN_TSP[fromU] && VOL_IN_TSP[toU]) return qty * (VOL_IN_TSP[fromU] / VOL_IN_TSP[toU]);
+    if (WT_IN_OZ[fromU] && WT_IN_OZ[toU]) return qty * (WT_IN_OZ[fromU] / WT_IN_OZ[toU]);
+    var cpl = cupsPerLbForItem(itemName);
+    if (cpl) {
+      if (WT_IN_OZ[fromU] && VOL_IN_TSP[toU]) {
+        var lbs = (qty * WT_IN_OZ[fromU]) / 16;
+        return lbs * cpl * (48 / VOL_IN_TSP[toU]);
+      }
+      if (VOL_IN_TSP[fromU] && WT_IN_OZ[toU]) {
+        var cups = (qty * VOL_IN_TSP[fromU]) / 48;
+        return (cups / cpl) * (16 / WT_IN_OZ[toU]);
+      }
+    }
+    return null;
+  }
+  function roundQty(n) { return Math.round(n * 100) / 100; }
+
+  function updateCookedStars(n) {
+    mpCookedRating = n;
+    $('cookedStars').querySelectorAll('button[data-star]').forEach(function (b) {
+      var s = Number(b.getAttribute('data-star'));
+      var on = s <= n;
+      b.classList.toggle('on', on);
+      b.innerHTML = on ? '&#9733;' : '&#9734;';
+    });
+    $('cookedRatingText').textContent = n ? (n + ' / 5') : 'Tap to rate';
+  }
+
+  function openCookedSheet(mealId) {
+    var m = findMeal(mealId); if (!m) return;
+    mpCookedMealId = mealId;
+    var mainR = m.recipeId ? findRecipe(m.recipeId) : null;
+    var sides = (Array.isArray(m.sideIds) ? m.sideIds : []).map(findRecipe).filter(Boolean);
+    var titleBits = [mealDisplayName(m)].concat(sides.map(function (s) { return s.name; }));
+    $('cookedMealName').textContent = titleBits.join(' + ');
+    updateCookedStars(m.rating || (mainR ? (mainR.rating || 0) : 0));
+    if ($('cookedFavWrap')) {
+      $('cookedFavWrap').hidden = !mainR;
+      $('cookedFav').checked = !!(mainR && mainR.favorite);
+    }
+    var recs = [];
+    if (mainR) recs.push(mainR);
+    sides.forEach(function (s) { recs.push(s); });
+
+    var byItem = {};
+    var skipped = [];
+    recs.forEach(function (r) {
+      (Array.isArray(r.ingredients) ? r.ingredients : []).forEach(function (ing) {
+        if (isIgnoredIngredient(ing)) return;
+        var it = matchIngredient(ing);
+        if (!it) { skipped.push(ing.name + ' (not in pantry)'); return; }
+        if (it.quantity == null || it.quantity === '') { skipped.push(it.name + ' (no numeric quantity tracked)'); return; }
+        var parsed = parseAmount(ing.amount);
+        if (!parsed) { skipped.push(it.name + (ing.amount ? ' ("' + ing.amount + '" could not be parsed)' : ' (no amount listed)')); return; }
+        var pUnit = normUnit(it.unit);
+        var conv = convertUnit(parsed.qty, parsed.unit, pUnit, it.name);
+        if (conv === null && it.sizeAmount && it.sizeUnit) {
+          var inSize = convertUnit(parsed.qty, parsed.unit, normUnit(it.sizeUnit), it.name);
+          if (inSize !== null && Number(it.sizeAmount) > 0) conv = inSize / Number(it.sizeAmount);
+        }
+        if (conv === null) {
+          skipped.push(it.name + ' (recipe: ' + (ing.amount || '?') + ', pantry: ' + (it.unit || 'count') + ')');
+          return;
+        }
+        var d = roundQty(conv);
+        if (d <= 0) return;
+        if (!byItem[it.id]) byItem[it.id] = { id: it.id, name: it.name, unit: it.unit || '', delta: 0 };
+        byItem[it.id].delta = roundQty(byItem[it.id].delta + d);
+      });
+    });
+
+    mpCookedDeductions = Object.keys(byItem).map(function (k) { return byItem[k]; });
+    $('cookedDeductList').innerHTML = mpCookedDeductions.length ? mpCookedDeductions.map(function (d, i) {
+      return '<label class="deductrow"><input type="checkbox" data-di="' + i + '" checked><span>' + esc(d.name) + '</span><span class="deductamt">&minus;' + d.delta + (d.unit ? ' ' + esc(d.unit) : '') + '</span></label>';
+    }).join('') : '<p class="muted" style="margin:4px 0">No automatic pantry deductions for this meal.</p>';
+
+    var uniqSkipped = skipped.filter(function (s, idx) { return skipped.indexOf(s) === idx; });
+    $('cookedSkippedWrap').hidden = uniqSkipped.length === 0;
+    $('cookedSkippedList').innerHTML = uniqSkipped.map(function (s) { return '<div>&bull; ' + esc(s) + '</div>'; }).join('');
+    $('cookedSheet').hidden = false;
+  }
+  function closeCookedSheet() { $('cookedSheet').hidden = true; mpCookedMealId = null; mpCookedDeductions = []; }
+
+  // Wire Meal Plan events
+  $('mpModeWeek').addEventListener('click', function () { mpMode = 'week'; renderMealPlan(); });
+  $('mpModeMonth').addEventListener('click', function () { mpMode = 'month'; renderMealPlan(); });
+  $('mpToday').addEventListener('click', function () { mpAnchor = mpToday(); renderMealPlan(); });
+  $('mpPrev').addEventListener('click', function () {
+    if (mpMode === 'week') mpAnchor = mpAddDays(mpAnchor, -7);
+    else { var d = mpParseYmd(mpAnchor); mpAnchor = mpFmtYmd(new Date(d.getFullYear(), d.getMonth() - 1, 1)); }
+    renderMealPlan();
+  });
+  $('mpNext').addEventListener('click', function () {
+    if (mpMode === 'week') mpAnchor = mpAddDays(mpAnchor, 7);
+    else { var d = mpParseYmd(mpAnchor); mpAnchor = mpFmtYmd(new Date(d.getFullYear(), d.getMonth() + 1, 1)); }
+    renderMealPlan();
+  });
+  $('mpBuildShop').addEventListener('click', buildWeekShoppingList);
+
+  $('mealPlanBody').addEventListener('click', function (e) {
+    var dayCell = e.target.closest('[data-mpday]');
+    if (dayCell) { mpAnchor = dayCell.getAttribute('data-mpday'); mpMode = 'week'; renderMealPlan(); return; }
+    var addBtn = e.target.closest('[data-mpadd]');
+    if (addBtn) { if (!online) { toast('Offline - connect to the PC to edit the meal plan'); return; } openMealPicker(addBtn.getAttribute('data-mpadd'), addBtn.getAttribute('data-slot'), null); return; }
+    var openR = e.target.closest('[data-mpopen]');
+    if (openR) { openRecipeDetail(openR.getAttribute('data-mpopen')); return; }
+    var cookBtn = e.target.closest('[data-mpcook]');
+    if (cookBtn) { if (!online) { toast('Offline - connect to the PC to log cooking'); return; } openCookedSheet(cookBtn.getAttribute('data-mpcook')); return; }
+    var editBtn = e.target.closest('[data-mpedit]');
+    if (editBtn) { if (!online) return; var m = findMeal(editBtn.getAttribute('data-mpedit')); if (m) openMealPicker(m.date, m.slot, m); return; }
+    var delBtn = e.target.closest('[data-mpdel]');
+    if (delBtn) {
+      if (!online) return;
+      var dm = findMeal(delBtn.getAttribute('data-mpdel')); if (!dm) return;
+      api('DELETE', '/api/mealplan/' + encodeURIComponent(dm.id)).then(function () { toast('Removed from meal plan'); return load(); }).catch(recipeFail);
+    }
+  });
+
+  // Wire Meal Picker Sheet events
+  $('mpPickerX').addEventListener('click', closeMealPicker);
+  $('mpCancel').addEventListener('click', closeMealPicker);
+  $('mealPickerSheet').addEventListener('click', function (e) { if (e.target === $('mealPickerSheet')) closeMealPicker(); });
+  $('mpSearch').addEventListener('input', renderPickerRecipes);
+  $('mpRecipeList').addEventListener('click', function (e) {
+    var row = e.target.closest('[data-pickr]'); if (!row || !mpPickerState) return;
+    var rid = row.getAttribute('data-pickr');
+    mpPickerState.recipeId = rid;
+    $('mpCustomTitle').value = '';
+    var r = findRecipe(rid);
+    // Auto pre-check the selected main recipe's linked sides!
+    mpPickerState.sideIds = (r && Array.isArray(r.sideIds)) ? r.sideIds.filter(function (sid) { return !!findRecipe(sid); }) : [];
+    renderPickerRecipes();
+    renderPickerSides();
+  });
+  $('mpCustomTitle').addEventListener('input', function () {
+    if ($('mpCustomTitle').value.trim() && mpPickerState && mpPickerState.recipeId) {
+      mpPickerState.recipeId = '';
+      renderPickerRecipes();
+    }
+  });
+  $('mpSidesList').addEventListener('change', function (e) {
+    if (!mpPickerState) return;
+    var lbl = e.target.closest('.sidecheck'); if (lbl) lbl.classList.toggle('on', e.target.checked);
+    var ids = [];
+    $('mpSidesList').querySelectorAll('input[type="checkbox"]:checked').forEach(function (cb) { ids.push(cb.value); });
+    mpPickerState.sideIds = ids;
+  });
+  $('mpSave').addEventListener('click', function () {
+    if (!mpPickerState) return;
+    if (!online) { toast('Offline - connect to the PC to save'); return; }
+    var custom = $('mpCustomTitle').value.trim();
+    if (!mpPickerState.recipeId && !custom) { toast('Pick a recipe or type a meal name'); return; }
+    var r = mpPickerState.recipeId ? findRecipe(mpPickerState.recipeId) : null;
+    var body = {
+      date: mpPickerState.date,
+      slot: mpPickerState.slot,
+      recipeId: mpPickerState.recipeId || '',
+      title: r ? r.name : custom,
+      sideIds: mpPickerState.sideIds || [],
+      notes: $('mpNotes').value.trim()
+    };
+    $('mpSave').disabled = true;
+    var req = mpPickerState.id
+      ? api('PUT', '/api/mealplan/' + encodeURIComponent(mpPickerState.id), body)
+      : api('POST', '/api/mealplan', body);
+    req.then(function () { closeMealPicker(); toast('Meal plan updated'); return load(); })
+      .catch(recipeFail).then(function () { $('mpSave').disabled = false; });
+  });
+  $('mpDelete').addEventListener('click', function () {
+    if (!mpPickerState || !mpPickerState.id) return;
+    if (!online) return;
+    api('DELETE', '/api/mealplan/' + encodeURIComponent(mpPickerState.id))
+      .then(function () { closeMealPicker(); toast('Removed from meal plan'); return load(); })
+      .catch(recipeFail);
+  });
+
+  // Wire Cooked It Sheet events
+  $('cookedX').addEventListener('click', closeCookedSheet);
+  $('cookedCancel').addEventListener('click', closeCookedSheet);
+  $('cookedSheet').addEventListener('click', function (e) { if (e.target === $('cookedSheet')) closeCookedSheet(); });
+  $('cookedStars').addEventListener('click', function (e) {
+    var b = e.target.closest('button[data-star]'); if (!b) return;
+    updateCookedStars(Number(b.getAttribute('data-star')));
+  });
+  $('cookedConfirm').addEventListener('click', function () {
+    if (!mpCookedMealId) return;
+    if (!online) { toast('Offline - connect to the PC to save'); return; }
+    var mealId = mpCookedMealId;
+    var adjs = [];
+    $('cookedDeductList').querySelectorAll('input[type="checkbox"]:checked').forEach(function (cb) {
+      var d = mpCookedDeductions[Number(cb.getAttribute('data-di'))];
+      if (d && d.delta > 0) adjs.push({ id: d.id, name: d.name, delta: -d.delta });
+    });
+    var cookedBody = { cookedBy: currentUser() || '', rating: mpCookedRating };
+    if (!$('cookedFavWrap').hidden) cookedBody.favorite = $('cookedFav').checked;
+    $('cookedConfirm').disabled = true;
+    var p = adjs.length ? api('POST', '/api/adjust', { source: 'recipe', adjustments: adjs }) : Promise.resolve(null);
+    p.then(function () {
+      return api('POST', '/api/mealplan/' + encodeURIComponent(mealId) + '/cooked', cookedBody);
+    }).then(function () {
+      closeCookedSheet();
+      toast('Marked cooked' + (adjs.length ? ' & deducted ' + adjs.length + ' pantry item' + (adjs.length === 1 ? '' : 's') : '') + '!');
+      return load();
+    }).catch(recipeFail).then(function () { $('cookedConfirm').disabled = false; });
+  });
+
+  /* ---------- v22: Android back button closes open sheets/modals first ---------- */
+  (function initSheetHistory() {
+    var sheetStack = [];
+    var closingFromPop = false;
+    var ignorePopCount = 0;
+    var closers = {
+      recipeDetail: closeRecipeDetail,
+      recipeSheet: closeRecipeSheet,
+      mealPickerSheet: closeMealPicker,
+      cookedSheet: closeCookedSheet
+    };
+    function closeSheetById(id) {
+      if (closers[id]) { closers[id](); return; }
+      var el = $(id);
+      if (!el || el.hidden) return;
+      var btn = el.querySelector('.xbtn, #cancelBtn, #detailClose, #choreCancel, #cdClose, #projCancel, #pdClose, #sdClose, #confirmCancel, #whoNotifyCancel, #cheerOk');
+      if (btn) btn.click();
+      else el.hidden = true;
+    }
+    var sheets = Array.prototype.slice.call(document.querySelectorAll('.sheet'));
+    var prevHidden = {};
+    sheets.forEach(function (el) { if (el.id) prevHidden[el.id] = el.hidden; });
+    if (typeof MutationObserver !== 'undefined') {
+      var obs = new MutationObserver(function () {
+        var opened = [], closed = [];
+        sheets.forEach(function (el) {
+          if (!el.id) return;
+          var was = !!prevHidden[el.id];
+          var now = !!el.hidden;
+          if (was && !now) opened.push(el.id);
+          else if (!was && now) closed.push(el.id);
+          prevHidden[el.id] = now;
+        });
+        if (!opened.length && !closed.length) return;
+        if (closingFromPop) {
+          closed.forEach(function (id) {
+            var idx = sheetStack.lastIndexOf(id);
+            if (idx >= 0) sheetStack.splice(idx, 1);
+          });
+          return;
+        }
+        if (opened.length && closed.length) {
+          closed.forEach(function (id) {
+            var idx = sheetStack.lastIndexOf(id);
+            if (idx >= 0) sheetStack.splice(idx, 1);
+          });
+          opened.forEach(function (id) {
+            if (sheetStack.indexOf(id) < 0) sheetStack.push(id);
+          });
+          try { history.replaceState({ householdSheet: sheetStack[sheetStack.length - 1], depth: sheetStack.length }, ''); } catch (e) {}
+          return;
+        }
+        if (opened.length) {
+          opened.forEach(function (id) {
+            if (sheetStack.indexOf(id) < 0) {
+              sheetStack.push(id);
+              try { history.pushState({ householdSheet: id, depth: sheetStack.length }, ''); } catch (e) {}
+            }
+          });
+        } else if (closed.length) {
+          closed.forEach(function (id) {
+            var idx = sheetStack.lastIndexOf(id);
+            if (idx >= 0) {
+              sheetStack.splice(idx, 1);
+              if (history.state && history.state.householdSheet === id) {
+                ignorePopCount++;
+                try { history.back(); } catch (e) { ignorePopCount = Math.max(0, ignorePopCount - 1); }
+              }
+            }
+          });
+        }
+      });
+      sheets.forEach(function (el) { obs.observe(el, { attributes: true, attributeFilter: ['hidden'] }); });
+    }
+    window.addEventListener('popstate', function () {
+      if (ignorePopCount > 0) { ignorePopCount--; return; }
+      var topId = null;
+      while (sheetStack.length) {
+        var cand = sheetStack[sheetStack.length - 1];
+        var el = $(cand);
+        if (el && !el.hidden) { topId = cand; break; }
+        sheetStack.pop();
+      }
+      if (!topId) {
+        for (var i = sheets.length - 1; i >= 0; i--) {
+          if (sheets[i].id && !sheets[i].hidden) { topId = sheets[i].id; break; }
+        }
+      }
+      if (topId) {
+        closingFromPop = true;
+        try { closeSheetById(topId); } finally {
+          setTimeout(function () { closingFromPop = false; }, 0);
+        }
+      }
+    });
+  })();
 
   var hadCache = loadCache();
   setView(view);

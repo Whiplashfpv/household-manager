@@ -446,3 +446,125 @@ input[type=search]::-webkit-search-cancel-button{-webkit-appearance:none;appeara
 /* v16: keep count badges inside their own tab so 5 tabs don't collide at 390px */
 .viewtabs button{position:relative}
 .viewtabs .tbadge{position:absolute;top:1px;right:1px;min-width:16px;height:16px;border-radius:8px;font-size:10.5px;padding:0 4px}
+
+/* v21 chore dates, urgent, notifications */
+.checkline { display: flex; align-items: center; gap: 8px; margin: 8px 0; font-weight: 600; }
+.checkline input { width: 20px; height: 20px; }
+.urgentsec { margin: 10px 0 14px; padding: 10px; border: 2px solid #c0392b; border-radius: 14px; background: #fff4f1; }
+.urgenthead { font-weight: 700; color: #a1261b; margin-bottom: 8px; display: flex; align-items: center; gap: 8px; }
+.urgentitem { margin-bottom: 8px; }
+.urgentitem .chore { background: #fff; }
+.notifyrow { display: flex; align-items: center; gap: 8px; margin: 6px 2px 10px; flex-wrap: wrap; }
+.notifybtn { min-height: 40px; }
+.urgentbtn { border: 1px solid #d9b3ad; background: #fff; color: #a1261b; border-radius: 999px; padding: 4px 10px; font-size: 13px; margin-top: 6px; }
+.urgentbtn.on { background: #c0392b; color: #fff; border-color: #c0392b; }
+#cStart { width: 100%; min-height: 44px; font-size: 16px; }
+
+form .urgentcheck { display: flex; align-items: center; min-height: 44px; font-size: 16px; }
+form .urgentcheck input { display: inline-block; width: 22px; min-height: 22px; height: 22px; margin: 0; padding: 0; flex: none; }
+#cStart { box-sizing: border-box; display: block; -webkit-appearance: none; appearance: none; text-align: left; }
+#notifyBtns { flex-wrap: wrap; }
+.notifyresult { overflow-wrap: anywhere; }
+.urgentbtn { min-height: 32px; }
+
+
+/* v22: 6-tab scrollable bar, recipe favorites & sides, meal plan */
+.viewtabs{overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+.viewtabs::-webkit-scrollbar{display:none}
+.viewtabs button{flex:0 0 auto;padding:0 11px;font-size:14.5px}
+@media (min-width:600px){ .viewtabs button{flex:1} }
+
+.favbtn{border:0;background:transparent;font-size:24px;line-height:1;padding:4px 6px;cursor:pointer;color:#b8b1a3;flex:0 0 auto}
+.favbtn.on{color:#e0a800}
+.recipe .favbtn{font-size:22px;padding:4px 4px;margin-right:2px}
+.favcheck{margin-top:10px;font-weight:700}
+.rstar{display:inline-flex;align-items:center;gap:2px;padding:2px 8px;border-radius:999px;background:#fff6d6;color:#8a6200;font-size:13px;font-weight:700}
+.rsecrow{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:12px}
+.rsecrow .rsec{margin:0}
+.linkbtn{border:0;background:transparent;color:var(--green);font-size:14px;font-weight:700;cursor:pointer;padding:4px 6px}
+.rsides{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.sidechip{display:inline-flex;align-items:center;gap:5px;padding:6px 11px;border-radius:999px;border:1.5px solid #c7d9ca;background:#f3faf4;color:var(--green);font-size:14px;font-weight:600;cursor:pointer}
+.sidechip.sm{padding:3px 9px;font-size:12.5px;cursor:default}
+.rsideswrap{margin-top:10px}
+.sidechecks{display:flex;flex-direction:column;gap:6px;margin-top:4px;max-height:180px;overflow-y:auto}
+.sidecheck{display:flex;align-items:center;gap:8px;padding:8px 10px;border:1.5px solid #dfd9cc;border-radius:10px;background:#faf9f5;font-size:15px;font-weight:600;cursor:pointer}
+.sidecheck input{width:18px;height:18px;accent-color:var(--green);flex:0 0 auto;margin:0}
+.sidecheck.on{border-color:var(--green);background:#f2f9f3}
+
+/* Meal Plan view */
+#mealPlanView{padding:10px 12px 92px;max-width:760px;margin:0 auto}
+.mphead{background:var(--card);border-radius:var(--r);padding:12px;box-shadow:0 1px 3px rgba(0,0,0,.08);display:flex;flex-direction:column;gap:10px;margin-bottom:12px}
+.mpmode{display:flex;gap:4px;background:#eceae2;padding:3px;border-radius:10px}
+.mpmode button{flex:1;min-height:36px;border:0;border-radius:8px;background:transparent;color:var(--ink2);font-weight:700;font-size:15px;cursor:pointer}
+.mpmode button.on{background:#fff;color:var(--green);box-shadow:0 1px 2px rgba(0,0,0,.1)}
+.mpnav{display:flex;align-items:center;gap:6px}
+.mpnavbtn{min-width:40px;min-height:40px;padding:0;font-size:22px;line-height:1}
+.mprange{flex:1;text-align:center;font-weight:800;font-size:16px;color:var(--ink)}
+.mptoday{min-height:40px;padding:0 12px;font-size:14px}
+.mpactions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.mpbuildbtn{min-height:42px;font-size:14.5px;padding:0 14px;white-space:nowrap;flex:0 0 auto}
+.mpsummary{font-size:13.5px}
+
+.mpday{background:var(--card);border-radius:var(--r);padding:12px;box-shadow:0 1px 3px rgba(0,0,0,.08);margin-bottom:10px;border-left:5px solid #d8d4c8}
+.mpday.today{border-left-color:var(--green)}
+.mpdayhead{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.mpdayname{font-size:16px;font-weight:800;color:var(--ink)}
+.mptodaypill{padding:2px 8px;border-radius:999px;background:var(--ok-l);color:var(--green);font-size:12px;font-weight:800}
+
+.mpslot{border:1.5px solid #e6e2d8;border-radius:11px;padding:10px;background:#fcfbf8;margin-bottom:8px}
+.mpslot.dinner{background:#fff;border-color:#d4dfd6}
+.mpslot.cooked{background:#f5faf5;border-color:#b8d7be}
+.mpslothead{display:flex;align-items:center;gap:6px;margin-bottom:4px}
+.mpslotlbl{font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+.mpslot.dinner .mpslotlbl{color:var(--green)}
+.mpmealtitle{font-size:17px;font-weight:700;color:var(--ink);cursor:pointer}
+.mpmealmeta{display:flex;flex-wrap:wrap;gap:5px;margin-top:5px;align-items:center}
+.mpmealnotes{font-size:13.5px;color:var(--muted);margin-top:4px}
+.mpmealbtns{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;align-items:center}
+.mpbtn{min-height:34px;padding:0 11px;border-radius:9px;border:1.5px solid #d4d0c5;background:#fff;color:var(--ink);font-size:13.5px;font-weight:700;cursor:pointer}
+.mpbtn.cook{border-color:var(--green);background:var(--green);color:#fff}
+.mpbtn.del{border-color:#e9c3c0;color:var(--bad);margin-left:auto}
+.mpcookedtag{display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:999px;background:var(--ok-l);color:var(--ok);font-size:13px;font-weight:700}
+
+.mpempty{width:100%;min-height:42px;border:1.5px dashed #c8c3b6;border-radius:10px;background:#faf9f5;color:var(--ink2);font-size:15px;font-weight:600;cursor:pointer;text-align:left;padding:0 12px}
+.mpextras{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
+.mpaddmini{min-height:32px;padding:0 10px;border-radius:999px;border:1.5px dashed #c8c3b6;background:transparent;color:var(--muted);font-size:13px;font-weight:700;cursor:pointer}
+
+/* Month grid */
+.mpmonthgrid{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;background:var(--card);border-radius:var(--r);padding:8px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+.mpdow{text-align:center;font-size:12px;font-weight:800;color:var(--muted);padding:4px 0}
+.mpcell{min-height:66px;border:1.5px solid #ebe8df;border-radius:9px;padding:4px;background:#fff;cursor:pointer;display:flex;flex-direction:column;gap:2px;overflow:hidden;text-align:left}
+.mpcell.other{background:#f6f5f0;opacity:.6}
+.mpcell.today{border-color:var(--green);background:#f3faf4}
+.mpcellnum{font-size:12.5px;font-weight:800;color:var(--ink2)}
+.mpcell.today .mpcellnum{color:var(--green)}
+.mpcellmeal{font-size:11px;line-height:1.15;padding:2px 4px;border-radius:4px;background:#e7f2e9;color:var(--green);font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mpcellmeal.cooked{background:#d7ecd9;text-decoration:line-through}
+.mpcellmore{font-size:10.5px;color:var(--muted);font-weight:700}
+
+/* Meal picker sheet */
+.mpsearchbox{margin-bottom:8px}
+.mpsearch{width:100%;min-height:42px;border:1.5px solid #d4d0c5;border-radius:10px;padding:0 12px;font-size:15px}
+.mpreciplist{max-height:240px;overflow-y:auto;border:1.5px solid #e4e0d5;border-radius:11px;background:#faf9f5;margin-bottom:8px}
+.mpgrp{padding:5px 10px;font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);background:#efede5;position:sticky;top:0}
+.mprow{display:flex;align-items:center;gap:8px;padding:10px;border-bottom:1px solid #ebe8df;cursor:pointer;background:#fff}
+.mprow:last-child{border-bottom:0}
+.mprow.on{background:#eaf5ec;box-shadow:inset 4px 0 0 var(--green)}
+.mprowmain{flex:1;min-width:0}
+.mprowname{font-size:15px;font-weight:700;color:var(--ink)}
+.mprowmeta{display:flex;flex-wrap:wrap;gap:5px;margin-top:2px;font-size:12.5px}
+.mpcustomlbl{margin-top:4px}
+
+/* Cooked it sheet */
+.cookedmealname{font-size:17px;font-weight:800;color:var(--ink);margin-bottom:8px}
+.starpicker{display:flex;align-items:center;gap:4px;margin:4px 0 8px}
+.starpicker button{border:0;background:transparent;font-size:32px;line-height:1;padding:2px 4px;cursor:pointer;color:#ccc6b8}
+.starpicker button.on{color:#e0a800}
+.deductlist{display:flex;flex-direction:column;gap:6px;margin-top:4px;max-height:220px;overflow-y:auto}
+.deductrow{display:flex;align-items:center;gap:8px;padding:8px 10px;border:1.5px solid #dfd9cc;border-radius:10px;background:#faf9f5;font-size:14.5px}
+.deductrow input{width:18px;height:18px;accent-color:var(--green);margin:0;flex:0 0 auto}
+.deductamt{font-weight:800;color:var(--green);margin-left:auto;white-space:nowrap}
+.skippedlist{display:flex;flex-direction:column;gap:4px;margin-top:4px;font-size:13.5px;color:var(--muted);background:#faf8f2;border:1px solid #e6e1d5;border-radius:10px;padding:8px 10px}
+
+#mealPickerSheet label:not(.sidecheck){display:block;font-size:14px;font-weight:700;color:var(--ink2);margin-top:10px}
+#mealPickerSheet label:not(.sidecheck) input{display:block;width:100%;min-height:42px;margin-top:4px;padding:8px 11px;border:1.5px solid #cfcabf;border-radius:10px;font-size:15px;background:#fff;color:var(--ink);box-sizing:border-box}

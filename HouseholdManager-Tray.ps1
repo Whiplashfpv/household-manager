@@ -73,7 +73,7 @@ function Get-AppVersion {
     $sw = Join-Path $Root "app\sw.js"
     if (Test-Path $sw) {
       $txt = Get-Content -Path $sw -Raw -ErrorAction Stop
-      if ($txt -match "household-manager-(v\d+)") { return $Matches[1] }
+      if ($txt -match "household-manager-(v\d+(?:\.\d+)*)") { return $Matches[1] }
     }
   } catch { }
   return ""

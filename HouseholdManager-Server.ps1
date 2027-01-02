@@ -378,6 +378,20 @@ function New-ChoreRecord($src, $existing, [bool]$keepId) {
   $hps = $null
   if (Test-Prop $src 'hasPrevChoreStreak') { $hps = Get-Prop $src 'hasPrevChoreStreak' } elseif ($null -ne $existing) { $hps = Get-Prop $existing 'hasPrevChoreStreak' }
   $rec['hasPrevChoreStreak'] = ConvertTo-Bool $hps
+  # v21: start date ('' = not set, legacy behaviour) and urgent flag
+  $sd = $null
+  if (Test-Prop $src 'startDate') { $sd = Get-Prop $src 'startDate' } elseif ($null -ne $existing) { $sd = Get-Prop $existing 'startDate' }
+  $rec['startDate'] = ConvertTo-DateOnly $sd
+  if ($null -eq $existing -and -not $keepId -and -not (Test-Prop $src 'startDate')) { $rec['startDate'] = Get-Today }
+  $ug = $null
+  if (Test-Prop $src 'urgent') { $ug = Get-Prop $src 'urgent' } elseif ($null -ne $existing) { $ug = Get-Prop $existing 'urgent' }
+  $rec['urgent'] = ConvertTo-Bool $ug
+  $pu = $null
+  if (Test-Prop $src 'prevUrgent') { $pu = Get-Prop $src 'prevUrgent' } elseif ($null -ne $existing) { $pu = Get-Prop $existing 'prevUrgent' }
+  $rec['prevUrgent'] = ConvertTo-Bool $pu
+  $hpu = $null
+  if (Test-Prop $src 'hasPrevUrgent') { $hpu = Get-Prop $src 'hasPrevUrgent' } elseif ($null -ne $existing) { $hpu = Get-Prop $existing 'hasPrevUrgent' }
+  $rec['hasPrevUrgent'] = ConvertTo-Bool $hpu
   $rec['updatedAt'] = $now
   return $rec
 }
@@ -414,6 +428,13 @@ function ConvertTo-ChoreJson($c) {
     ('"createdAt":' + (ConvertTo-JsonString (ConvertTo-Stamp (Get-Prop $c 'createdAt')))),
     ('"updatedAt":' + (ConvertTo-JsonString (ConvertTo-Stamp (Get-Prop $c 'updatedAt'))))
   )
+  $sdOut = ConvertTo-DateOnly (Get-Prop $c 'startDate')
+  if ($sdOut -ne '') { $parts += ('"startDate":' + (ConvertTo-JsonString $sdOut)) }
+  if (ConvertTo-Bool (Get-Prop $c 'urgent')) { $parts += '"urgent":true' }
+  if (ConvertTo-Bool (Get-Prop $c 'hasPrevUrgent')) {
+    $parts += '"hasPrevUrgent":true'
+    $parts += ('"prevUrgent":' + $(if (ConvertTo-Bool (Get-Prop $c 'prevUrgent')) { 'true' } else { 'false' }))
+  }
   return '{' + ($parts -join ',') + '}'
 }
 function ConvertTo-ChoresArrayJson($list) {
@@ -510,6 +531,7 @@ function ConvertTo-PantryJson($state) {
   $j += ',"projects":' + (ConvertTo-ProjectsArrayJson (Get-Prop $state 'projects'))
   $j += ',"recipes":' + (ConvertTo-RecipesArrayJson (Get-Prop $state 'recipes'))
   $j += ',' + (ConvertTo-RewardsStateJson $state)
+  $j += ',"mealPlan":' + (ConvertTo-MealPlanArrayJson (Get-Prop $state 'mealPlan'))
   return $j + '}'
 }
 
@@ -805,7 +827,27 @@ function Get-ChoreStreakBonus([int]$count) {
 }
 
 # ---------- v16: recipes ----------
-$RecipeCategories = @('Dinner', 'Breakfast', 'Lunch', 'Dessert', 'Baking', 'Side', 'Snack', 'Drink', 'Other')
+$RecipeCategories = @('Main', 'Dinner', 'Breakfast', 'Lunch', 'Sides', 'Dessert', 'Baking', 'Snack', 'Drink', 'Other')
+function ConvertTo-IdList($v) {
+  $out = New-Object System.Collections.Generic.List[string]
+  if ($null -eq $v) { return ,$out }
+  $arr = @()
+  if ($v -is [System.Array]) { $arr = $v } else { $arr = @($v) }
+  foreach ($x in $arr) {
+    $s = ConvertTo-Text $x 64
+    if ($s -ne '' -and -not $out.Contains($s)) { $out.Add($s) }
+    if ($out.Count -ge 50) { break }
+  }
+  return ,$out
+}
+function ConvertTo-Rating($v) {
+  $n = ConvertTo-NumberOrNull $v
+  if ($null -eq $n) { return 0 }
+  $i = [int][Math]::Round($n)
+  if ($i -lt 0) { $i = 0 }
+  if ($i -gt 5) { $i = 5 }
+  return $i
+}
 function ConvertTo-RecipeIngredients($v) {
   $out = New-Object System.Collections.Generic.List[object]
   if ($null -eq $v) { return ,$out }
@@ -847,6 +889,11 @@ function New-RecipeRecord($src, $existing, [bool]$keepId) {
   $ing = $null
   if (Test-Prop $src 'ingredients') { $ing = Get-Prop $src 'ingredients' } elseif ($null -ne $existing) { $ing = Get-Prop $existing 'ingredients' }
   $rec['ingredients'] = (ConvertTo-RecipeIngredients $ing).ToArray()
+  if (Test-Prop $src 'favorite') { $rec['favorite'] = ConvertTo-Bool (Get-Prop $src 'favorite') } elseif ($null -ne $existing) { $rec['favorite'] = ConvertTo-Bool (Get-Prop $existing 'favorite') } else { $rec['favorite'] = $false }
+  if (Test-Prop $src 'rating') { $rec['rating'] = ConvertTo-Rating (Get-Prop $src 'rating') } elseif ($null -ne $existing) { $rec['rating'] = ConvertTo-Rating (Get-Prop $existing 'rating') } else { $rec['rating'] = 0 }
+  $sids = $null
+  if (Test-Prop $src 'sideIds') { $sids = Get-Prop $src 'sideIds' } elseif ($null -ne $existing) { $sids = Get-Prop $existing 'sideIds' }
+  $rec['sideIds'] = (ConvertTo-IdList $sids).ToArray()
   $created = $null
   if ($null -ne $existing) { $created = Get-Prop $existing 'createdAt' } elseif ($keepId) { $created = Get-Prop $src 'createdAt' }
   if ($created) { $rec['createdAt'] = ConvertTo-Stamp $created } else { $rec['createdAt'] = $now }
@@ -878,6 +925,9 @@ function ConvertTo-RecipeJson($c) {
     ('"ingredients":[' + ($ings -join ',') + ']'),
     ('"directions":' + (ConvertTo-JsonString ([string](Get-Prop $c 'directions')))),
     ('"notes":' + (ConvertTo-JsonString ([string](Get-Prop $c 'notes')))),
+    ('"favorite":' + $(if (ConvertTo-Bool (Get-Prop $c 'favorite')) { 'true' } else { 'false' })),
+    ('"rating":' + (ConvertTo-Rating (Get-Prop $c 'rating'))),
+    ('"sideIds":' + (ConvertTo-StringArrayJson (Get-Prop $c 'sideIds'))),
     ('"createdAt":' + (ConvertTo-JsonString (ConvertTo-Stamp (Get-Prop $c 'createdAt')))),
     ('"updatedAt":' + (ConvertTo-JsonString (ConvertTo-Stamp (Get-Prop $c 'updatedAt'))))
   )
@@ -893,6 +943,616 @@ function Get-RecipesList($state) {
   $raw = Get-Prop $state 'recipes'
   if ($null -ne $raw) { foreach ($x in $raw) { if ($null -ne $x) { $list.Add($x) } } }
   return ,$list
+}
+
+# ---------- v22: meal plan ----------
+$MealSlots = @('dinner', 'breakfast', 'lunch')
+function ConvertTo-MealSlot($v) {
+  $s = (ConvertTo-Text $v 20).ToLowerInvariant()
+  if ($MealSlots -contains $s) { return $s }
+  return 'dinner'
+}
+function New-MealPlanRecord($src, $existing, [bool]$keepId) {
+  $now = Get-Now
+  $rec = [ordered]@{}
+  if ($null -ne $existing) { $rec['id'] = [string](Get-Prop $existing 'id') }
+  elseif ($keepId -and (ConvertTo-Text (Get-Prop $src 'id') 64) -ne '') { $rec['id'] = ConvertTo-Text (Get-Prop $src 'id') 64 }
+  else { $rec['id'] = New-Id }
+  $d = if (Test-Prop $src 'date') { Get-Prop $src 'date' } elseif ($null -ne $existing) { Get-Prop $existing 'date' } else { '' }
+  $rec['date'] = ConvertTo-DateOnly $d
+  $sl = if (Test-Prop $src 'slot') { Get-Prop $src 'slot' } elseif ($null -ne $existing) { Get-Prop $existing 'slot' } else { 'dinner' }
+  $rec['slot'] = ConvertTo-MealSlot $sl
+  $rid = if (Test-Prop $src 'recipeId') { Get-Prop $src 'recipeId' } elseif ($null -ne $existing) { Get-Prop $existing 'recipeId' } else { '' }
+  $rec['recipeId'] = ConvertTo-Text $rid 64
+  $ttl = if (Test-Prop $src 'title') { Get-Prop $src 'title' } elseif ($null -ne $existing) { Get-Prop $existing 'title' } else { '' }
+  $rec['title'] = ConvertTo-Text $ttl 120
+  $sids = if (Test-Prop $src 'sideIds') { Get-Prop $src 'sideIds' } elseif ($null -ne $existing) { Get-Prop $existing 'sideIds' } else { $null }
+  $rec['sideIds'] = (ConvertTo-IdList $sids).ToArray()
+  $nt = if (Test-Prop $src 'notes') { Get-Prop $src 'notes' } elseif ($null -ne $existing) { Get-Prop $existing 'notes' } else { '' }
+  $rec['notes'] = ConvertTo-Text $nt 300
+  $ca = if (Test-Prop $src 'cookedAt') { Get-Prop $src 'cookedAt' } elseif ($null -ne $existing) { Get-Prop $existing 'cookedAt' } else { '' }
+  $caTxt = ConvertTo-Text $ca 40
+  $rec['cookedAt'] = if ($caTxt -ne '') { ConvertTo-Stamp $caTxt } else { '' }
+  $cb = if (Test-Prop $src 'cookedBy') { Get-Prop $src 'cookedBy' } elseif ($null -ne $existing) { Get-Prop $existing 'cookedBy' } else { '' }
+  $rec['cookedBy'] = ConvertTo-Text $cb 40
+  $rt = if (Test-Prop $src 'rating') { Get-Prop $src 'rating' } elseif ($null -ne $existing) { Get-Prop $existing 'rating' } else { 0 }
+  $rec['rating'] = ConvertTo-Rating $rt
+  $created = $null
+  if ($null -ne $existing) { $created = Get-Prop $existing 'createdAt' } elseif ($keepId) { $created = Get-Prop $src 'createdAt' }
+  if ($created) { $rec['createdAt'] = ConvertTo-Stamp $created } else { $rec['createdAt'] = $now }
+  $rec['updatedAt'] = $now
+  return $rec
+}
+function Copy-MealPlanRecord($it) {
+  $rec = New-MealPlanRecord $it $null $true
+  $u = Get-Prop $it 'updatedAt'
+  if ($u) { $rec['updatedAt'] = ConvertTo-Stamp $u }
+  return $rec
+}
+function ConvertTo-MealPlanJson($m) {
+  $parts = @(
+    ('"id":' + (ConvertTo-JsonString ([string](Get-Prop $m 'id')))),
+    ('"date":' + (ConvertTo-JsonString ([string](Get-Prop $m 'date')))),
+    ('"slot":' + (ConvertTo-JsonString ([string](Get-Prop $m 'slot')))),
+    ('"recipeId":' + (ConvertTo-JsonString ([string](Get-Prop $m 'recipeId')))),
+    ('"title":' + (ConvertTo-JsonString ([string](Get-Prop $m 'title')))),
+    ('"sideIds":' + (ConvertTo-StringArrayJson (Get-Prop $m 'sideIds'))),
+    ('"notes":' + (ConvertTo-JsonString ([string](Get-Prop $m 'notes')))),
+    ('"cookedAt":' + (ConvertTo-JsonString ([string](Get-Prop $m 'cookedAt')))),
+    ('"cookedBy":' + (ConvertTo-JsonString ([string](Get-Prop $m 'cookedBy')))),
+    ('"rating":' + (ConvertTo-Rating (Get-Prop $m 'rating'))),
+    ('"createdAt":' + (ConvertTo-JsonString (ConvertTo-Stamp (Get-Prop $m 'createdAt')))),
+    ('"updatedAt":' + (ConvertTo-JsonString (ConvertTo-Stamp (Get-Prop $m 'updatedAt'))))
+  )
+  return '{' + ($parts -join ',') + '}'
+}
+function ConvertTo-MealPlanArrayJson($list) {
+  $parts = New-Object System.Collections.Generic.List[string]
+  if ($null -ne $list) { foreach ($m in $list) { if ($null -ne $m) { $parts.Add((ConvertTo-MealPlanJson $m)) } } }
+  return '[' + ($parts -join ',') + ']'
+}
+function Get-MealPlanList($state) {
+  $list = New-Object System.Collections.Generic.List[object]
+  $raw = Get-Prop $state 'mealPlan'
+  if ($null -ne $raw) { foreach ($x in $raw) { if ($null -ne $x) { $list.Add((Copy-MealPlanRecord $x)) } } }
+  return ,$list
+}
+
+
+# ---------- v21: chore start dates ----------
+function Get-YmdDate([string]$s) { return [datetime]::ParseExact($s, 'yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture) }
+function Format-Ymd([datetime]$d) { return $d.ToString('yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture) }
+function Get-MonthOccurrence([datetime]$anchor, [int]$n) {
+  $first = New-Object datetime($anchor.Year, $anchor.Month, 1)
+  $t = $first.AddMonths($n)
+  $dim = [datetime]::DaysInMonth($t.Year, $t.Month)
+  $day = [Math]::Min($anchor.Day, $dim)
+  return New-Object datetime($t.Year, $t.Month, $day)
+}
+# Occurrence index bounds for schedules anchored at $anchor.
+function Get-ScheduledOccurrence([string]$anchor, [string]$freq, [string]$day, [bool]$strict) {
+  # strict: first occurrence strictly after $day; otherwise first occurrence on or after $day
+  if ($anchor -eq '' -or $freq -eq 'once' -or $freq -eq '') { return '' }
+  $a = Get-YmdDate $anchor
+  $d = Get-YmdDate $day
+  if ($freq -eq 'monthly') {
+    $n = 0
+    while ($n -lt 2400) {
+      $o = Get-MonthOccurrence $a $n
+      if ($strict) { if ($o -gt $d) { return Format-Ymd $o } }
+      else { if ($o -ge $d) { return Format-Ymd $o } }
+      $n++
+    }
+    return ''
+  }
+  $k = 0
+  switch ($freq) { 'daily' { $k = 1 } 'every2' { $k = 2 } 'every3' { $k = 3 } 'weekly' { $k = 7 } 'biweekly' { $k = 14 } }
+  if ($k -le 0) { return '' }
+  if ($d -lt $a) { return Format-Ymd $a }
+  $diff = [int]($d - $a).TotalDays
+  $n = [Math]::Floor($diff / $k)
+  $o = $a.AddDays($n * $k)
+  if ($strict) { if ($o -le $d) { $o = $o.AddDays($k) } }
+  else { if ($o -lt $d) { $o = $o.AddDays($k) } }
+  return Format-Ymd $o
+}
+function Test-Anchored($c) {
+  return ((ConvertTo-DateOnly (Get-Prop $c 'startDate')) -ne '' -and [string](Get-Prop $c 'frequency') -ne 'once')
+}
+function Get-PreviousOccurrence([string]$anchor, [string]$freq, [string]$next) {
+  if ($anchor -eq '' -or $next -eq '' -or $next -le $anchor) { return '' }
+  $a = Get-YmdDate $anchor
+  $d = Get-YmdDate $next
+  if ($freq -eq 'monthly') {
+    $n = ($d.Year - $a.Year) * 12 + $d.Month - $a.Month
+    $o = Get-MonthOccurrence $a $n
+    while ($n -ge 0 -and $o -ge $d) { $n--; if ($n -ge 0) { $o = Get-MonthOccurrence $a $n } }
+    if ($n -lt 0) { return '' }
+    return Format-Ymd $o
+  }
+  $k = 0
+  switch ($freq) { 'daily' { $k = 1 } 'every2' { $k = 2 } 'every3' { $k = 3 } 'weekly' { $k = 7 } 'biweekly' { $k = 14 } }
+  if ($k -le 0) { return '' }
+  $diff = [int]($d - $a).TotalDays
+  $n = [int][Math]::Ceiling($diff / [double]$k) - 1
+  if ($n -lt 0) { return '' }
+  return Format-Ymd ($a.AddDays($n * $k))
+}
+function Test-AnchoredBlocked($c, [string]$today) {
+  if (-not (Test-Anchored $c)) { return $false }
+  $next = ConvertTo-DateOnly (Get-Prop $c 'nextDueAt')
+  if ($next -eq '' -or [string]::CompareOrdinal($next, $today) -le 0) { return $false }
+  $last = ConvertTo-DateOnly (Get-Prop $c 'lastDoneAt')
+  $freq = [string](Get-Prop $c 'frequency')
+  $days = [int]((Get-YmdDate $next) - (Get-YmdDate $today)).TotalDays
+  # Never completed before: the first occurrence may be done early, once.
+  if ($last -eq '') { return $false }
+  $window = 0
+  switch ($freq) { 'daily' { $window = 0 } 'every2' { $window = 1 } 'every3' { $window = 1 } 'weekly' { $window = 3 } 'biweekly' { $window = 3 } 'monthly' { $window = 5 } }
+  if ($days -gt $window) { return $true }
+  $previous = Get-PreviousOccurrence (ConvertTo-DateOnly (Get-Prop $c 'startDate')) $freq $next
+  if ($previous -ne '' -and [string]::CompareOrdinal($today, $previous) -le 0) { return $true }
+  return $false
+}
+function Test-BadStartDate($in) {
+  if (-not (Test-Prop $in 'startDate')) { return $false }
+  $v = Get-Prop $in 'startDate'
+  if ($null -eq $v) { return $false }
+  $t = [string]$v
+  if ($t -eq '') { return $false }
+  if ($t -notmatch '^\d{4}-\d{2}-\d{2}$') { return $true }
+  $d = ConvertTo-DateOnly $t
+  if ($d -eq '') { return $true }
+  $year = [int]$d.Substring(0,4)
+  return ($year -lt 1900 -or $year -gt 9000)
+}
+
+function Set-AnchoredNextDue($rec, [string]$today) {
+  $start = ConvertTo-DateOnly $rec['startDate']
+  if ($start -eq '' -or [string]$rec['frequency'] -eq 'once') { return }
+  $strict = $false
+  $base = $today
+  $last = ConvertTo-DateOnly $rec['lastDoneAt']
+  if ($last -ne '' -and $last -eq $today) { $strict = $true }
+  $rec['nextDueAt'] = Get-ScheduledOccurrence $start ([string]$rec['frequency']) $base $strict
+}
+
+# ---------- v21: web push (encrypted RFC 8291 / VAPID) ----------
+$script:PushCryptoSource = @'
+
+using System;
+using System.IO;
+using System.Text;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+
+public static class HouseholdWebPushCrypto {
+ [DllImport("bcrypt.dll", CharSet=CharSet.Unicode)] static extern int BCryptOpenAlgorithmProvider(out IntPtr h, string alg, string impl, int flags);
+ [DllImport("bcrypt.dll")] static extern int BCryptCloseAlgorithmProvider(IntPtr h, int flags);
+ [DllImport("bcrypt.dll", CharSet=CharSet.Unicode)] static extern int BCryptSetProperty(IntPtr h, string prop, byte[] input, int len, int flags);
+ [DllImport("bcrypt.dll")] static extern int BCryptGenerateSymmetricKey(IntPtr h, out IntPtr key, IntPtr obj, int objLen, byte[] secret, int secretLen, int flags);
+ [DllImport("bcrypt.dll")] static extern int BCryptDestroyKey(IntPtr h);
+ [DllImport("bcrypt.dll")] static extern int BCryptEncrypt(IntPtr key, byte[] input, int inputLen, ref AuthInfo info, byte[] iv, int ivLen, byte[] output, int outputLen, out int result, int flags);
+ [DllImport("bcrypt.dll")] static extern int BCryptDeriveKey(IntPtr secret, [MarshalAs(UnmanagedType.LPWStr)] string kdf, IntPtr parms, byte[] derived, int derivedLen, out int result, int flags);
+
+ [StructLayout(LayoutKind.Sequential)]
+ struct AuthInfo {
+   public int cbSize; public int dwInfoVersion;
+   public IntPtr pbNonce; public int cbNonce;
+   public IntPtr pbAuthData; public int cbAuthData;
+   public IntPtr pbTag; public int cbTag;
+   public IntPtr pbMacContext; public int cbMacContext; public int cbAAD;
+   public long cbData; public int dwFlags;
+ }
+ static void Check(int status) { if(status != 0) throw new CryptographicException("Windows crypto error " + status.ToString("X")); }
+ static byte[] Cat(params byte[][] arrays) {
+   using(MemoryStream m=new MemoryStream()) { foreach(byte[] a in arrays) m.Write(a,0,a.Length); return m.ToArray(); }
+ }
+ static byte[] H(byte[] key, byte[] data) { using(HMACSHA256 h=new HMACSHA256(key)) return h.ComputeHash(data); }
+ static byte[] Expand(byte[] prk, byte[] info, int len) {
+   byte[] v=H(prk,Cat(info,new byte[]{1})); byte[] r=new byte[len]; Array.Copy(v,r,len); return r;
+ }
+ static byte[] Text(string s) { return Encoding.ASCII.GetBytes(s); }
+
+ public static bool ValidKeys(byte[] pub, byte[] auth) {
+   try {
+     if(pub==null || auth==null || pub.Length!=65 || pub[0]!=4 || auth.Length!=16) return false;
+     using(CngKey k=Import(pub)) { return true; }
+   } catch { return false; }
+ }
+ static CngKey Import(byte[] pub) {
+   byte[] blob=new byte[72];
+   Array.Copy(BitConverter.GetBytes(0x314B4345),0,blob,0,4); // ECK1
+   Array.Copy(BitConverter.GetBytes(32),0,blob,4,4);
+   Array.Copy(pub,1,blob,8,64);
+   return CngKey.Import(blob,CngKeyBlobFormat.EccPublicBlob);
+ }
+ static byte[] Public(ECDiffieHellmanCng e) {
+   ECParameters p=e.ExportParameters(false);
+   byte[] r=new byte[65]; r[0]=4;
+   Array.Copy(p.Q.X,0,r,1+32-p.Q.X.Length,p.Q.X.Length);
+   Array.Copy(p.Q.Y,0,r,33+32-p.Q.Y.Length,p.Q.Y.Length);
+   return r;
+ }
+ public static byte[] Encrypt(string text, byte[] ua, byte[] auth) {
+   using(ECDiffieHellmanCng e=new ECDiffieHellmanCng(256))
+   using(CngKey other=Import(ua)) {
+     byte[] shared=null;
+     // Derive raw shared secret through the helper class below.
+     shared=RawSecret(e,other);
+     byte[] server=Public(e);
+     byte[] salt=new byte[16];
+     using(RandomNumberGenerator rng=RandomNumberGenerator.Create()) rng.GetBytes(salt);
+     byte[] prkKey=H(auth,shared);
+     byte[] ikm=Expand(prkKey,Cat(Text("WebPush: info"),new byte[]{0},ua,server),32);
+     byte[] prk=H(salt,ikm);
+     byte[] cek=Expand(prk,Cat(Text("Content-Encoding: aes128gcm"),new byte[]{0}),16);
+     byte[] nonce=Expand(prk,Cat(Text("Content-Encoding: nonce"),new byte[]{0}),12);
+     byte[] plain=Cat(Encoding.UTF8.GetBytes(text),new byte[]{2});
+     byte[] cipher=new byte[plain.Length];
+     byte[] tag=new byte[16];
+     Gcm(cek,nonce,plain,cipher,tag);
+     Array.Clear(shared,0,shared.Length);
+     return Cat(salt,new byte[]{0,0,16,0,65},server,cipher,tag);
+   }
+ }
+ [StructLayout(LayoutKind.Sequential)] struct BlobHeader { public int magic; public int cbKey; }
+ static byte[] RawSecret(ECDiffieHellmanCng e,CngKey other) {
+   ECParameters p=e.ExportParameters(true);
+   byte[] blob=new byte[8+96];
+   Array.Copy(BitConverter.GetBytes(0x324B4345),0,blob,0,4); // ECK2
+   Array.Copy(BitConverter.GetBytes(32),0,blob,4,4);
+   Array.Copy(p.Q.X,0,blob,8+32-p.Q.X.Length,p.Q.X.Length);
+   Array.Copy(p.Q.Y,0,blob,40+32-p.Q.Y.Length,p.Q.Y.Length);
+   Array.Copy(p.D,0,blob,72+32-p.D.Length,p.D.Length);
+   IntPtr alg=IntPtr.Zero, priv=IntPtr.Zero, pub=IntPtr.Zero, secret=IntPtr.Zero;
+   try {
+     Check(BCryptOpenAlgorithmProvider(out alg,"ECDH_P256",null,0));
+     Check(BCryptImportKeyPair(alg,IntPtr.Zero,"ECCPRIVATEBLOB",out priv,blob,blob.Length,0));
+     byte[] otherBlob=other.Export(CngKeyBlobFormat.EccPublicBlob);
+     Check(BCryptImportKeyPair(alg,IntPtr.Zero,"ECCPUBLICBLOB",out pub,otherBlob,otherBlob.Length,0));
+     Check(BCryptSecretAgreement(priv,pub,out secret,0));
+     byte[] raw=new byte[32]; int n;
+     Check(BCryptDeriveKey(secret,"TRUNCATE",IntPtr.Zero,raw,raw.Length,out n,0));
+     // TRUNCATE returns the leading bytes. Windows represents raw ECDH secret little-endian.
+     Array.Reverse(raw);
+     return raw;
+   } finally {
+     Array.Clear(blob,0,blob.Length);
+     if(secret!=IntPtr.Zero) BCryptDestroySecret(secret);
+     if(priv!=IntPtr.Zero) BCryptDestroyKey(priv);
+     if(pub!=IntPtr.Zero) BCryptDestroyKey(pub);
+     if(alg!=IntPtr.Zero) BCryptCloseAlgorithmProvider(alg,0);
+   }
+ }
+ [DllImport("bcrypt.dll",CharSet=CharSet.Unicode)] static extern int BCryptImportKeyPair(IntPtr alg,IntPtr importKey,string type,out IntPtr key,byte[] input,int len,int flags);
+ [DllImport("bcrypt.dll")] static extern int BCryptSecretAgreement(IntPtr priv,IntPtr pub,out IntPtr secret,int flags);
+ [DllImport("bcrypt.dll")] static extern int BCryptDestroySecret(IntPtr secret);
+
+ static void Gcm(byte[] key,byte[] nonce,byte[] plain,byte[] cipher,byte[] tag) {
+   IntPtr alg=IntPtr.Zero,k=IntPtr.Zero;
+   GCHandle hn=GCHandle.Alloc(nonce,GCHandleType.Pinned), ht=GCHandle.Alloc(tag,GCHandleType.Pinned);
+   try {
+     Check(BCryptOpenAlgorithmProvider(out alg,"AES",null,0));
+     byte[] mode=Encoding.Unicode.GetBytes("ChainingModeGCM\0");
+     Check(BCryptSetProperty(alg,"ChainingMode",mode,mode.Length,0));
+     Check(BCryptGenerateSymmetricKey(alg,out k,IntPtr.Zero,0,key,key.Length,0));
+     AuthInfo ai=new AuthInfo();
+     ai.cbSize=Marshal.SizeOf(typeof(AuthInfo)); ai.dwInfoVersion=1;
+     ai.pbNonce=hn.AddrOfPinnedObject(); ai.cbNonce=nonce.Length;
+     ai.pbTag=ht.AddrOfPinnedObject(); ai.cbTag=tag.Length;
+     int n;
+     Check(BCryptEncrypt(k,plain,plain.Length,ref ai,null,0,cipher,cipher.Length,out n,0));
+   } finally {
+     hn.Free(); ht.Free();
+     if(k!=IntPtr.Zero) BCryptDestroyKey(k);
+     if(alg!=IntPtr.Zero) BCryptCloseAlgorithmProvider(alg,0);
+   }
+ }
+}
+'@
+# Outside both the served app folder and the whole program folder.
+$PrivateDir = $Root + '-Private'
+$VapidFile = Join-Path $PrivateDir 'vapid.json'
+$PushSubsFile = Join-Path $PrivateDir 'push-subscriptions.json'
+$PushTimeoutMs = 6000
+$NotifyCooldownSec = 60
+$NotifyCooldown = @{}
+$PushMaxSubs = 20
+
+function ConvertTo-B64Url([byte[]]$b) { return [Convert]::ToBase64String($b).TrimEnd('=').Replace('+', '-').Replace('/', '_') }
+function ConvertFrom-B64Url([string]$s) {
+  $t = $s.Replace('-', '+').Replace('_', '/')
+  switch ($t.Length % 4) { 2 { $t += '==' } 3 { $t += '=' } }
+  return ,([Convert]::FromBase64String($t))
+}
+function Pad-32([byte[]]$b) {
+  $r = New-Object byte[] 32
+  if ($b.Length -gt 32) { throw 'invalid key length' }
+  [Array]::Copy($b, 0, $r, 32 - $b.Length, $b.Length)
+  return ,$r
+}
+function Initialize-PrivateDir {
+  if (-not (Test-Path -LiteralPath $PrivateDir)) {
+    New-Item -ItemType Directory -Force -Path $PrivateDir | Out-Null
+    try {
+      $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+      $acl = New-Object System.Security.AccessControl.DirectorySecurity
+      $acl.SetAccessRuleProtection($true, $false)
+      foreach ($id in @($sid, (New-Object Security.Principal.SecurityIdentifier('S-1-5-18')), (New-Object Security.Principal.SecurityIdentifier('S-1-5-32-544')))) {
+        $rule = New-Object System.Security.AccessControl.FileSystemAccessRule($id, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
+        $acl.AddAccessRule($rule)
+      }
+      Set-Acl -LiteralPath $PrivateDir -AclObject $acl
+    } catch { Write-Log 'Push: could not restrict private folder permissions' }
+  }
+}
+function Get-VapidKeys {
+  if ($null -ne $script:VapidCache) { return $script:VapidCache }
+  if (-not (Test-Path -LiteralPath $VapidFile)) {
+    Initialize-PrivateDir
+    $e = [System.Security.Cryptography.ECDsa]::Create([System.Security.Cryptography.ECCurve]::CreateFromFriendlyName('nistP256'))
+    try {
+      $p = $e.ExportParameters($true)
+      $pub = New-Object byte[] 65
+      $pub[0] = 4
+      [Array]::Copy([byte[]](Pad-32 $p.Q.X), 0, $pub, 1, 32)
+      [Array]::Copy([byte[]](Pad-32 $p.Q.Y), 0, $pub, 33, 32)
+      $j = '{"publicKey":' + (ConvertTo-JsonString (ConvertTo-B64Url $pub)) + ',"privateKey":' + (ConvertTo-JsonString (ConvertTo-B64Url (Pad-32 $p.D))) + ',"createdAt":' + (ConvertTo-JsonString (Get-Now)) + '}'
+      Write-AllTextAtomic $VapidFile $j
+      Write-Log 'Push: created VAPID key pair'
+    } finally { $e.Dispose() }
+  }
+  $o = [System.IO.File]::ReadAllText($VapidFile, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+  $script:VapidCache = @{ publicKey = [string]$o.publicKey; privateKey = [string]$o.privateKey }
+  return $script:VapidCache
+}
+function New-VapidJwt([string]$aud, $keys) {
+  [byte[]]$pub = ConvertFrom-B64Url $keys.publicKey
+  $ec = [System.Security.Cryptography.ECDsa]::Create()
+  try {
+    $prm = New-Object System.Security.Cryptography.ECParameters
+    $prm.Curve = [System.Security.Cryptography.ECCurve]::CreateFromFriendlyName('nistP256')
+    $x = New-Object byte[] 32; $y = New-Object byte[] 32
+    [Array]::Copy($pub, 1, $x, 0, 32); [Array]::Copy($pub, 33, $y, 0, 32)
+    # ECPoint is a struct: fill a separate value, then assign it, or Q.X/Q.Y stay empty.
+    $q = New-Object System.Security.Cryptography.ECPoint
+    $q.X = $x; $q.Y = $y
+    $prm.Q = $q
+    [byte[]]$d = ConvertFrom-B64Url $keys.privateKey
+    $prm.D = $d
+    $ec.ImportParameters($prm)
+    $exp = [long]([datetime]::UtcNow.AddHours(12) - (New-Object datetime(1970, 1, 1, 0, 0, 0, [System.DateTimeKind]::Utc))).TotalSeconds
+    $h = ConvertTo-B64Url ([System.Text.Encoding]::UTF8.GetBytes('{"typ":"JWT","alg":"ES256"}'))
+    $pl = ConvertTo-B64Url ([System.Text.Encoding]::UTF8.GetBytes('{"aud":' + (ConvertTo-JsonString $aud) + ',"exp":' + $exp + ',"sub":"https://github.com/Whiplashfpv/household-manager"}'))
+    $signing = $h + '.' + $pl
+    $sig = $ec.SignData([System.Text.Encoding]::ASCII.GetBytes($signing), [System.Security.Cryptography.HashAlgorithmName]::SHA256)
+    if ($sig.Length -ne 64) { throw 'unexpected signature format' }
+    return $signing + '.' + (ConvertTo-B64Url $sig)
+  } finally { $ec.Dispose() }
+}
+function Initialize-PushCrypto {
+  if ('HouseholdWebPushCrypto' -as [type]) { return $true }
+  if ($script:PushCryptoFailed) { return $false }
+  try {
+    Add-Type -TypeDefinition $script:PushCryptoSource -ReferencedAssemblies System.Core -ErrorAction Stop
+    return $true
+  } catch {
+    $script:PushCryptoFailed = $true
+    Write-Log 'Push: payload encryption unavailable; using payload-less push'
+    return $false
+  }
+}
+function Test-PushEndpoint([string]$ep) {
+  if ($ep.Length -lt 12 -or $ep.Length -gt 1024) { return $false }
+  if ($ep -match '[\\\s#\x00-\x1f]') { return $false }
+  if ($ep -notmatch '^https://') { return $false }
+  $u = $null
+  if (-not [System.Uri]::TryCreate($ep, [System.UriKind]::Absolute, [ref]$u)) { return $false }
+  if ($u.Scheme -ne 'https') { return $false }
+  if ($u.UserInfo -ne '') { return $false }
+  if (-not $u.IsDefaultPort) { return $false }
+  $h = $u.Host.ToLowerInvariant()
+  if ($h -eq 'fcm.googleapis.com' -or $h -eq 'updates.push.services.mozilla.com' -or $h -eq 'push.services.mozilla.com' -or $h -eq 'web.push.apple.com') { return $true }
+  if ($h.EndsWith('.push.apple.com') -or $h.EndsWith('.notify.windows.com') -or $h.EndsWith('.push.services.mozilla.com')) { return $true }
+  return $false
+}
+function Read-PushSubs {
+  $list = New-Object System.Collections.Generic.List[object]
+  if (Test-Path -LiteralPath $PushSubsFile) {
+    # Do not overwrite an unreadable file with an empty list.
+    $o = [System.IO.File]::ReadAllText($PushSubsFile, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+    foreach ($s in @($o.subscriptions)) {
+      if ($null -eq $s) { continue }
+      $ep = [string]$s.endpoint
+      if ($ep -eq '') { continue }
+      $q = New-Object System.Collections.Generic.List[object]
+      foreach ($m in @((Get-Prop $s 'queue'))) {
+        if ($null -ne $m) { $q.Add([ordered]@{ id = [string]$m.id; from = [string]$m.from; chore = [string]$m.chore; test = [bool]$m.test }) }
+      }
+      $list.Add([ordered]@{ endpoint = $ep; person = [string]$s.person; createdAt = [string]$s.createdAt; p256dh = [string](Get-Prop $s 'p256dh'); auth = [string](Get-Prop $s 'auth'); queue = $q })
+    }
+  }
+  return ,$list
+}
+function ConvertTo-PushMessageJson($m) {
+  return '{"id":' + (ConvertTo-JsonString ([string]$m.id)) + ',"from":' + (ConvertTo-JsonString ([string]$m.from)) + ',"chore":' + (ConvertTo-JsonString ([string]$m.chore)) + ',"test":' + $(if ($m.test) { 'true' } else { 'false' }) + '}'
+}
+function Save-PushSubs($list) {
+  Initialize-PrivateDir
+  $parts = New-Object System.Collections.Generic.List[string]
+  foreach ($s in $list) {
+    $qs = New-Object System.Collections.Generic.List[string]
+    foreach ($m in $s.queue) { $qs.Add((ConvertTo-PushMessageJson $m)) }
+    $parts.Add('{"endpoint":' + (ConvertTo-JsonString ([string]$s.endpoint)) + ',"person":' + (ConvertTo-JsonString ([string]$s.person)) + ',"createdAt":' + (ConvertTo-JsonString ([string]$s.createdAt)) + ',"p256dh":' + (ConvertTo-JsonString ([string]$s.p256dh)) + ',"auth":' + (ConvertTo-JsonString ([string]$s.auth)) + ',"queue":[' + ($qs -join ',') + ']}')
+  }
+  Write-AllTextAtomic $PushSubsFile ('{"subscriptions":[' + ($parts -join ',') + ']}')
+}
+
+function Get-PushTransportEndpoint([string]$endpoint) { return $endpoint }
+
+
+function Get-PushErrorText($err) {
+  # Exception types and messages only; web addresses are removed so endpoints never reach the log.
+  $parts = New-Object System.Collections.Generic.List[string]
+  $e = $err
+  if ($e -is [System.Management.Automation.ErrorRecord]) { $e = $e.Exception }
+  for ($i = 0; $i -lt 6 -and $null -ne $e; $i++) {
+    $m = [string]$e.Message
+    $m = [regex]::Replace($m, 'https?://\S+', '<url>')
+    $parts.Add($e.GetType().FullName + ': ' + $m)
+    if ($e -is [System.Net.WebException]) { $parts.Add('status ' + [string]$e.Status) }
+    $e = $e.InnerException
+  }
+  return ($parts -join ' <- ')
+}
+
+function Get-PushStatusFromError($err) {
+  $e = $err
+  if ($e -is [System.Management.Automation.ErrorRecord]) { $e = $e.Exception }
+  for ($i = 0; $i -lt 8 -and $null -ne $e; $i++) {
+    if ($e -is [System.Net.WebException] -and $null -ne $e.Response) {
+      $code = [int]$e.Response.StatusCode
+      try { $e.Response.Close() } catch { }
+      return $code
+    }
+    $e = $e.InnerException
+  }
+  return 0
+}
+
+# Sends to all of a person's phones together, with one overall time limit.
+function Send-WebPushBatch($targets, [string]$message) {
+  $jobs = New-Object System.Collections.Generic.List[object]
+  $keys = Get-VapidKeys
+  if ([Net.ServicePointManager]::SecurityProtocol -ne [Net.SecurityProtocolType]::SystemDefault) {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+  }
+  $jwts = @{}
+  foreach ($s in $targets) {
+    $j = @{ sub = $s; req = $null; body = [byte[]]@(); stage = 'done'; task = $null; code = 0 }
+    $jobs.Add($j)
+    try {
+      $endpoint = [string]$s.endpoint
+      if (-not (Test-PushEndpoint $endpoint)) { continue }
+      $u = [System.Uri]$endpoint
+      $aud = 'https://' + $u.Host
+      if (-not $jwts.ContainsKey($aud)) { $jwts[$aud] = New-VapidJwt $aud $keys }
+      $payload = [byte[]]@()
+      if ([string]$s.p256dh -ne '' -and [string]$s.auth -ne '' -and (Initialize-PushCrypto)) {
+        try { $payload = [HouseholdWebPushCrypto]::Encrypt($message, [byte[]](ConvertFrom-B64Url ([string]$s.p256dh)), [byte[]](ConvertFrom-B64Url ([string]$s.auth))) }
+        catch { Write-Log 'Push: could not encrypt message; using payload-less push'; $payload = [byte[]]@() }
+      }
+      $req = [System.Net.HttpWebRequest][System.Net.WebRequest]::Create((Get-PushTransportEndpoint $endpoint))
+      $req.Method = 'POST'
+      $req.Proxy = $null
+      $req.KeepAlive = $false
+      $req.AllowAutoRedirect = $false
+      $req.Timeout = $PushTimeoutMs
+      $req.ReadWriteTimeout = $PushTimeoutMs
+      $req.ServicePoint.Expect100Continue = $false
+      $req.Headers.Add('TTL', '86400')
+      $req.Headers.Add('Urgency', 'high')
+      $req.Headers.Add('Authorization', ('vapid t=' + $jwts[$aud] + ', k=' + $keys.publicKey))
+      $j.req = $req
+      $j.body = $payload
+      $req.ContentLength = $payload.Length
+      if ($payload.Length -gt 0) {
+        $req.ContentType = 'application/octet-stream'
+        $req.Headers.Add('Content-Encoding', 'aes128gcm')
+        $j.stage = 'write'
+        $j.task = $req.GetRequestStreamAsync()
+      } else {
+        $j.stage = 'response'
+        $j.task = $req.GetResponseAsync()
+      }
+    } catch {
+      $j.stage = 'done'
+      $j.code = Get-PushStatusFromError $_
+      Write-Log ('Push: send error: ' + (Get-PushErrorText $_))
+    }
+  }
+  $watch = [Diagnostics.Stopwatch]::StartNew()
+  while ($true) {
+    $pending = 0
+    foreach ($j in $jobs) {
+      try {
+        if ($j.stage -eq 'write' -and $j.task.IsCompleted) {
+          $ws = $j.task.GetAwaiter().GetResult()
+          try { $ws.Write([byte[]]$j.body, 0, ([byte[]]$j.body).Length) } finally { $ws.Close() }
+          $j.stage = 'response'
+          $j.task = $j.req.GetResponseAsync()
+        }
+        if ($j.stage -eq 'response' -and $j.task.IsCompleted) {
+          $j.stage = 'done'
+          $resp = $j.task.GetAwaiter().GetResult()
+          try { $j.code = [int]$resp.StatusCode } finally { $resp.Close() }
+        }
+      } catch {
+        $j.stage = 'done'
+        $j.code = Get-PushStatusFromError $_
+      }
+      if ($j.stage -ne 'done') { $pending++ }
+    }
+    if ($pending -eq 0 -or $watch.ElapsedMilliseconds -ge $PushTimeoutMs) { break }
+    Start-Sleep -Milliseconds 40
+  }
+  foreach ($j in $jobs) {
+    if ($j.stage -ne 'done') {
+      try { $j.req.Abort() } catch { }
+      $j.stage = 'done'; $j.code = 0
+    }
+  }
+  return ,$jobs
+}
+
+function Send-PushToPerson([string]$person, [string]$from, [string]$chore, [string]$onlyEndpoint) {
+  $subs = Read-PushSubs
+  $targets = New-Object System.Collections.Generic.List[object]
+  foreach ($s in $subs) {
+    $match = ([string]$s.person -ieq $person)
+    if ($onlyEndpoint -ne '') { $match = ([string]$s.endpoint -ceq $onlyEndpoint) }
+    if ($match -and (Test-PushEndpoint ([string]$s.endpoint))) { $targets.Add($s) }
+  }
+  if ($targets.Count -eq 0) { return @{ accepted = 0; failed = 0; phones = 0; expired = 0 } }
+  $m = [ordered]@{ id = (New-Id); from = $from; chore = $chore; test = ($onlyEndpoint -ne '') }
+  foreach ($s in $targets) {
+    $s.queue.Add($m)
+    while ($s.queue.Count -gt 10) { $s.queue.RemoveAt(0) }
+  }
+  # Save before sending so a fallback fetch can read the message.
+  Save-PushSubs $subs
+  $jobs = Send-WebPushBatch $targets (ConvertTo-PushMessageJson $m)
+  $accepted = 0; $failed = 0; $expired = 0
+  $remove = New-Object System.Collections.Generic.List[string]
+  foreach ($j in $jobs) {
+    $code = [int]$j.code
+    if ($code -ge 200 -and $code -lt 300) { $accepted++ }
+    elseif ($code -eq 404 -or $code -eq 410) {
+      $expired++; $remove.Add([string]$j.sub.endpoint)
+      Write-Log ('Push: removed expired subscription (' + $code + ')')
+    } else {
+      $failed++
+      [void]$j.sub.queue.Remove($m)
+      Write-Log ('Push: service responded ' + $code)
+    }
+  }
+  if ($expired -gt 0 -or $failed -gt 0) {
+    $keep = New-Object System.Collections.Generic.List[object]
+    foreach ($s in $subs) { if (-not $remove.Contains([string]$s.endpoint)) { $keep.Add($s) } }
+    Save-PushSubs $keep
+  }
+  return @{ accepted = $accepted; failed = $failed; phones = $targets.Count; expired = $expired }
+}
+
+function Get-HouseholdMembers($st) {
+  $m = @()
+  $settings = Get-Prop $st 'settings'
+  $raw = $null
+  if ($null -ne $settings) { $raw = Get-Prop $settings 'members' }
+  if ($null -ne $raw) { foreach ($x in $raw) { $t = ConvertTo-Text $x 40; if ($t -ne '' -and $t -ine 'anyone') { $m += $t } } }
+  if ($m.Count -eq 0) { $m = @() }
+  return ,$m
 }
 
 # ---------- storage ----------
@@ -951,6 +1611,11 @@ function Read-Pantry {
       # v8: XP & streaks (missing in older files -> defaults)
       $st['memberXp'] = Get-MemberXp $obj
       $st['memberStreaks'] = Get-MemberStreaks $obj
+      # v22: meal plan (missing in older files -> empty)
+      $mp = New-Object System.Collections.Generic.List[object]
+      $rawM = Get-Prop $obj 'mealPlan'
+      if ($null -ne $rawM) { foreach ($x in $rawM) { if ($null -ne $x) { $mp.Add((Copy-MealPlanRecord $x)) } } }
+      $st['mealPlan'] = $mp.ToArray()
       return $st
     } catch {
       Start-Sleep -Milliseconds 100
@@ -1031,6 +1696,10 @@ try {
   Write-Log "Could not start on port $Port (is the server already running?): $($_.Exception.Message)"
   exit 1
 }
+try {
+  $null = Get-VapidKeys
+  [void](Initialize-PushCrypto)
+} catch { Write-Log 'Push: initialization failed' }
 Write-Log "Household Manager server running on http://localhost:$Port - data in $DataFile - backups in $BackupDir"
 
 $CRLF2 = ([string][char]13) + [char]10 + [char]13 + [char]10
@@ -1201,6 +1870,9 @@ while ($true) {
             }
             $st['recipes'] = $rl.ToArray()
           } else { $st['recipes'] = (Get-RecipesList $prev).ToArray() }
+          if ($in -isnot [System.Array] -and (Test-Prop $in 'mealPlan') -and $null -ne (Get-Prop $in 'mealPlan')) {
+            $st['mealPlan'] = (Get-MealPlanList $in).ToArray()
+          } else { $st['mealPlan'] = (Get-MealPlanList $prev).ToArray() }
           foreach ($rk in @('memberPoints', 'rewards', 'rewardHistory', 'memberXp', 'memberStreaks')) {
             if ($in -isnot [System.Array] -and (Test-Prop $in $rk) -and $null -ne (Get-Prop $in $rk)) {
               if ($rk -eq 'memberPoints') { $tmp = [ordered]@{ memberPoints = (Get-Prop $in $rk) }; $st[$rk] = Get-MemberPoints $tmp }
@@ -1476,6 +2148,80 @@ while ($true) {
     elseif ($segs.Count -ge 2 -and $segs[1] -eq 'chores') {
       # GET/POST /api/chores | POST /api/chores/clear-completed | PUT/DELETE /api/chores/<id>
       # PUT may include "action": "done" | "undo" | "uncomplete"
+
+      if ($segs.Count -eq 4 -and $segs[3] -eq 'urgent' -and $method -eq 'POST') {
+        $id = $segs[2]
+        $in = $null
+        try { $in = Read-JsonBody $bodyBytes } catch { $in = $null }
+        if ($null -eq $in -or $in -is [System.Array]) { Send-Error $stream 400 'Bad Request' 'expected JSON' }
+        else {
+          $st = Read-Pantry
+          $list = Get-ChoresList $st
+          $idx = -1
+          for ($i = 0; $i -lt $list.Count; $i++) { if ([string]$list[$i]['id'] -ceq $id) { $idx = $i; break } }
+          if ($idx -lt 0) { Send-Error $stream 404 'Not Found' 'chore not found' }
+          else {
+            $list[$idx]['urgent'] = ConvertTo-Bool (Get-Prop $in 'urgent')
+            $list[$idx]['updatedAt'] = Get-Now
+            $st['chores'] = $list.ToArray()
+            Save-Pantry $st
+            Send-Json $stream 200 'OK' (ConvertTo-ChoreJson $list[$idx])
+          }
+        }
+      }
+      elseif ($segs.Count -eq 4 -and $segs[3] -eq 'notify' -and $method -eq 'POST') {
+        $id = $segs[2]
+        $in = $null
+        try { $in = Read-JsonBody $bodyBytes } catch { $in = $null }
+        if ($null -eq $in -or $in -is [System.Array]) { $in = @{} }
+        $st = Read-Pantry
+        $chore = $null
+        foreach ($c in (Get-ChoresList $st)) { if ([string]$c['id'] -ceq $id) { $chore = $c; break } }
+        $from = ConvertTo-Text (Get-Prop $in 'from') 40
+        $ms = Get-HouseholdMembers $st
+        $sender = ''
+        foreach ($m in $ms) { if ($m -ieq $from) { $sender = $m } }
+        if ($null -eq $chore) { Send-Error $stream 404 'Not Found' 'chore not found' }
+        elseif ($sender -eq '') { Send-Error $stream 400 'Bad Request' 'choose who is sending' }
+        elseif (-not [bool]$chore['urgent']) { Send-Error $stream 409 'Conflict' 'chore is not urgent' }
+        elseif ($chore['frequency'] -eq 'once' -and $chore['completed']) { Send-Error $stream 409 'Conflict' 'chore is already completed' }
+        else {
+          $others = @($ms | Where-Object { $_ -ine $sender })
+          $to = ''
+          $want = ConvertTo-Text (Get-Prop $in 'to') 40
+          if ($others.Count -eq 1) { $to = $others[0] }
+          elseif ($want -ne '') { foreach ($m in $others) { if ($m -ieq $want) { $to = $m } } }
+          if ($to -eq '') { Send-Error $stream 400 'Bad Request' 'choose who to notify' }
+          else {
+            $ck = $id + '|' + $to
+            $nowT = [datetime]::UtcNow
+            $cool = $false
+            if ($NotifyCooldown.ContainsKey($ck)) { if ($nowT -lt $NotifyCooldown[$ck]) { $cool = $true } }
+            if ($cool) {
+              Send-Json $stream 429 'Too Many Requests' ('{"ok":false,"result":"cooldown","to":' + (ConvertTo-JsonString $to) + ',"error":' + (ConvertTo-JsonString ('Already sent to ' + $to + ' a moment ago. Wait a minute before sending again.')) + '}')
+            } else {
+              $r = Send-PushToPerson $to $sender ([string]$chore['name']) ''
+              $nowT = [datetime]::UtcNow
+              if ($r.accepted -gt 0) {
+                $NotifyCooldown[$ck] = $nowT.AddSeconds($NotifyCooldownSec)
+                Send-Json $stream 200 'OK' ('{"ok":true,"result":"accepted","to":' + (ConvertTo-JsonString $to) + ',"phones":' + $r.accepted + ',"failed":' + ($r.failed + $r.expired) + '}')
+              } elseif ($r.phones -eq 0 -or $r.expired -eq $r.phones) {
+                $NotifyCooldown[$ck] = $nowT.AddSeconds(2)
+                if ($r.phones -eq 0) {
+                  $NotifyCooldown.Remove($ck)
+                  Send-Json $stream 200 'OK' ('{"ok":false,"result":"nophone","to":' + (ConvertTo-JsonString $to) + '}')
+                } else {
+                  Send-Json $stream 200 'OK' ('{"ok":false,"result":"nophone","expired":true,"to":' + (ConvertTo-JsonString $to) + '}')
+                }
+              } else {
+                $NotifyCooldown[$ck] = $nowT.AddSeconds(5)
+                Send-Json $stream 502 'Bad Gateway' ('{"ok":false,"result":"failed","to":' + (ConvertTo-JsonString $to) + ',"error":' + (ConvertTo-JsonString ('the push service did not accept it. Try again in a few seconds.')) + '}')
+              }
+              Write-Log ('Notify ' + $to + ' about urgent chore: accepted ' + $r.accepted + ', failed ' + $r.failed + ', phones ' + $r.phones)
+            }
+          }
+        }
+      }
       if ($segs.Count -eq 2 -and ($method -eq 'GET' -or $method -eq 'HEAD')) {
         $st = Read-Pantry
         Send-Json $stream 200 'OK' ('{"updatedAt":' + (ConvertTo-JsonString ([string](Get-Prop $st 'updatedAt'))) + ',"chores":' + (ConvertTo-ChoresArrayJson (Get-Prop $st 'chores')) + '}')
@@ -1489,7 +2235,9 @@ while ($true) {
           else {
             $rec = New-ChoreRecord $in $null $false
             $rec['completed'] = $false
+            if (Test-Anchored $rec) { $rec['nextDueAt'] = [string]$rec['startDate'] }
             if ($rec['name'] -eq '') { Send-Error $stream 400 'Bad Request' 'name is required' }
+            elseif (Test-BadStartDate $in) { Send-Error $stream 400 'Bad Request' 'start date must be a real date (YYYY-MM-DD)' }
             else {
               $st = Read-Pantry
               $list = Get-ChoresList $st
@@ -1534,13 +2282,23 @@ while ($true) {
                 $rec = Copy-ChoreRecord $old
                 $wasDone = $false
                 if ($old['frequency'] -eq 'once') { $wasDone = [bool]$old['completed'] } else { $wasDone = ([string]$old['lastDoneAt'] -eq $today) }
+                $earlyAnchored = (-not $wasDone) -and (Test-AnchoredBlocked $old $today)
                 if ($wasDone) { $reject = $true; Send-Error $stream 409 'Conflict' 'chore is already marked done' }
+                elseif ($earlyAnchored) { $reject = $true; Send-Error $stream 409 'Conflict' 'This chore was already completed for now. It is not due yet.' }
                 else {
                   $rec['prevLastDoneAt'] = $old['lastDoneAt']; $rec['prevNextDueAt'] = $old['nextDueAt']; $rec['prevCompleted'] = $old['completed']; $rec['hasPrev'] = $true
+                  $rec['prevUrgent'] = [bool]$old['urgent']; $rec['hasPrevUrgent'] = $true
                   $rec['prevChoreStreak'] = Copy-ChoreStreak (New-ChoreStreak $old['choreStreak']); $rec['hasPrevChoreStreak'] = $true
                   $rec['lastDoneAt'] = $today
                   if ($rec['frequency'] -eq 'once') { $rec['completed'] = $true }
-                  else { $rec['nextDueAt'] = Get-NextDue $today $rec['frequency'] }
+                  elseif (Test-Anchored $rec) {
+                    # v21: next scheduled date after today, or after the occurrence being finished early
+                    $baseDay = $today
+                    if ([string]$old['nextDueAt'] -ne '' -and [string]$old['nextDueAt'] -gt $today) { $baseDay = [string]$old['nextDueAt'] }
+                    $rec['nextDueAt'] = Get-ScheduledOccurrence ([string]$rec['startDate']) ([string]$rec['frequency']) $baseDay $true
+                    $rec['urgent'] = $false
+                  }
+                  else { $rec['nextDueAt'] = Get-NextDue $today $rec['frequency']; $rec['urgent'] = $false }
                   $rec['updatedAt'] = Get-Now
                   $who = [string]$old['assignedTo']
                   # v10: a device with a selected user sends completedBy; whoever did it gets the credit,
@@ -1613,6 +2371,9 @@ while ($true) {
                   if ($old['hasPrevChoreStreak']) { $rec['choreStreak'] = Copy-ChoreStreak (New-ChoreStreak $old['prevChoreStreak']) }
                 }
                 $rec['hasPrevChoreStreak'] = $false; $rec['prevChoreStreak'] = New-ChoreStreak $null
+                if ($action -eq 'undo' -and $old['hasPrevUrgent']) { $rec['urgent'] = [bool]$old['prevUrgent'] }
+                elseif ($action -eq 'uncomplete' -and $old['hasPrevUrgent']) { $rec['urgent'] = [bool]$old['prevUrgent'] }
+                $rec['hasPrevUrgent'] = $false; $rec['prevUrgent'] = $false
                 $rec['updatedAt'] = Get-Now
                 if ([string]$old['awardedTo'] -ne '') {
                   $ap = ConvertTo-Points $old['awardedPoints'] 0
@@ -1626,8 +2387,32 @@ while ($true) {
                 $rec = New-ChoreRecord $in $old $false
                 # editing a chore never changes who earned points for it
                 $rec['awardedTo'] = [string]$old['awardedTo']; $rec['awardedPoints'] = ConvertTo-Points $old['awardedPoints'] 0; $rec['awardedXp'] = ConvertTo-Points $old['awardedXp'] 0
+                # v21: a start date anchors the schedule; without one the old due date is kept
+                if (Test-Anchored $rec) {
+                  $startChanged = ([string]$rec['startDate'] -ne [string]$old['startDate']) -or ([string]$rec['frequency'] -ne [string]$old['frequency']) -or ([string]$old['startDate'] -eq '')
+                  if ($startChanged -or [string]$rec['nextDueAt'] -eq '') {
+                    Set-AnchoredNextDue $rec $today
+                    if ((Test-Anchored $old) -and [string]$old['lastDoneAt'] -ne '' -and [string]$old['nextDueAt'] -gt $today) {
+                      $already = Get-PreviousOccurrence ([string]$old['startDate']) ([string]$old['frequency']) ([string]$old['nextDueAt'])
+                      if ($already -ne '' -and [string]::CompareOrdinal($already, $today) -ge 0 -and [string]::CompareOrdinal([string]$rec['nextDueAt'], $already) -le 0) {
+                        $rec['nextDueAt'] = Get-ScheduledOccurrence ([string]$rec['startDate']) ([string]$rec['frequency']) $already $true
+                      }
+                    }
+                    if ($rec['hasPrev'] -and [string]$rec['nextDueAt'] -ne '') {
+                      # Keep undo from restoring a date that belongs to the previous schedule.
+                      $prevDue = ConvertTo-DateOnly $rec['prevNextDueAt']
+                      if ($prevDue -ne '') {
+                        $aligned = Get-ScheduledOccurrence ([string]$rec['startDate']) ([string]$rec['frequency']) $prevDue $false
+                        if ($aligned -ne '') { $rec['prevNextDueAt'] = $aligned }
+                      } else { $rec['prevNextDueAt'] = [string]$rec['nextDueAt'] }
+                    }
+                  }
+                } elseif ([string]$old['frequency'] -eq 'once' -and [string]$rec['frequency'] -ne 'once' -and [string]$rec['nextDueAt'] -eq '') {
+                  $rec['nextDueAt'] = $today
+                }
               }
               if ($reject) { }
+              elseif ($action -ne 'done' -and $action -ne 'undo' -and $action -ne 'uncomplete' -and (Test-BadStartDate $in)) { Send-Error $stream 400 'Bad Request' 'start date must be a real date (YYYY-MM-DD)' }
               elseif ($rec['name'] -eq '') { Send-Error $stream 400 'Bad Request' 'name cannot be empty' }
               else {
                 $list[$idx] = $rec
@@ -1738,6 +2523,127 @@ while ($true) {
       }
       else { Send-Error $stream 404 'Not Found' 'unknown endpoint' }
     }
+    elseif ($segs.Count -ge 2 -and $segs[1] -eq 'mealplan') {
+      # v22: GET/POST /api/mealplan | PUT/DELETE /api/mealplan/<id> | POST /api/mealplan/<id>/cooked
+      if ($segs.Count -eq 2 -and ($method -eq 'GET' -or $method -eq 'HEAD')) {
+        $st = Read-Pantry
+        Send-Json $stream 200 'OK' ('{"updatedAt":' + (ConvertTo-JsonString ([string](Get-Prop $st 'updatedAt'))) + ',"mealPlan":' + (ConvertTo-MealPlanArrayJson (Get-Prop $st 'mealPlan')) + '}')
+      }
+      elseif ($segs.Count -eq 2 -and $method -eq 'POST') {
+        if ($bodyShort) { Send-Error $stream 400 'Bad Request' 'incomplete body' }
+        else {
+          $in = $null
+          try { $in = Read-JsonBody $bodyBytes } catch { $in = $null }
+          if ($null -eq $in -or $in -is [System.Array]) { Send-Error $stream 400 'Bad Request' 'expected a JSON meal plan entry' }
+          else {
+            $rec = New-MealPlanRecord $in $null $false
+            if ($rec['date'] -eq '') { Send-Error $stream 400 'Bad Request' 'date (YYYY-MM-DD) is required' }
+            elseif ($rec['recipeId'] -eq '' -and $rec['title'] -eq '') { Send-Error $stream 400 'Bad Request' 'recipeId or title is required' }
+            else {
+              $st = Read-Pantry
+              if ($rec['recipeId'] -ne '' -and $rec['title'] -eq '') {
+                foreach ($rc in (Get-RecipesList $st)) { if ([string]$rc['id'] -ceq $rec['recipeId']) { $rec['title'] = ConvertTo-Text (Get-Prop $rc 'name') 120; break } }
+              }
+              $list = Get-MealPlanList $st
+              $list.Add($rec)
+              $st['mealPlan'] = $list.ToArray()
+              Save-Pantry $st
+              Send-Json $stream 201 'Created' (ConvertTo-MealPlanJson $rec)
+              Write-Log ('Meal plan added: ' + $rec['date'] + ' ' + $rec['slot'])
+            }
+          }
+        }
+      }
+      elseif ($segs.Count -eq 4 -and $segs[3] -eq 'cooked' -and $method -eq 'POST') {
+        $id = $segs[2]
+        if ($bodyShort) { Send-Error $stream 400 'Bad Request' 'incomplete body' }
+        else {
+          $in = $null
+          if ($bodyBytes.Length -gt 0) { try { $in = Read-JsonBody $bodyBytes } catch { $in = $null } }
+          $st = Read-Pantry
+          $list = Get-MealPlanList $st
+          $idx = -1
+          for ($i = 0; $i -lt $list.Count; $i++) { if ([string]$list[$i]['id'] -ceq $id) { $idx = $i; break } }
+          if ($idx -lt 0) { Send-Error $stream 404 'Not Found' 'meal plan entry not found' }
+          else {
+            $m = $list[$idx]
+            $m['cookedAt'] = Get-Now
+            if ($null -ne $in -and (Test-Prop $in 'cookedBy')) { $m['cookedBy'] = ConvertTo-Text (Get-Prop $in 'cookedBy') 40 }
+            $newRating = $null
+            if ($null -ne $in -and (Test-Prop $in 'rating')) {
+              $newRating = ConvertTo-Rating (Get-Prop $in 'rating')
+              $m['rating'] = $newRating
+            }
+            $m['updatedAt'] = Get-Now
+            $list[$idx] = $m
+            $st['mealPlan'] = $list.ToArray()
+            $updatedRecipeJson = 'null'
+            if ($m['recipeId'] -ne '') {
+              $rlist = Get-RecipesList $st
+              for ($ri = 0; $ri -lt $rlist.Count; $ri++) {
+                if ([string]$rlist[$ri]['id'] -ceq $m['recipeId']) {
+                  $rc = Copy-RecipeRecord $rlist[$ri]
+                  $changed = $false
+                  if ($null -ne $newRating -and $newRating -gt 0) { $rc['rating'] = $newRating; $changed = $true }
+                  if ($null -ne $in -and (Test-Prop $in 'favorite')) { $rc['favorite'] = ConvertTo-Bool (Get-Prop $in 'favorite'); $changed = $true }
+                  if ($changed) { $rc['updatedAt'] = Get-Now; $rlist[$ri] = $rc; $st['recipes'] = $rlist.ToArray() }
+                  $updatedRecipeJson = ConvertTo-RecipeJson $rc
+                  break
+                }
+              }
+            }
+            Save-Pantry $st
+            Send-Json $stream 200 'OK' ('{"ok":true,"meal":' + (ConvertTo-MealPlanJson $m) + ',"recipe":' + $updatedRecipeJson + '}')
+            Write-Log ('Meal cooked: ' + $m['date'] + ' ' + $m['slot'])
+          }
+        }
+      }
+      elseif ($segs.Count -eq 3 -and ($method -eq 'PUT' -or $method -eq 'PATCH' -or $method -eq 'POST')) {
+        $id = $segs[2]
+        if ($bodyShort) { Send-Error $stream 400 'Bad Request' 'incomplete body' }
+        else {
+          $in = $null
+          try { $in = Read-JsonBody $bodyBytes } catch { $in = $null }
+          if ($null -eq $in -or $in -is [System.Array]) { Send-Error $stream 400 'Bad Request' 'expected a JSON meal plan entry' }
+          else {
+            $st = Read-Pantry
+            $list = Get-MealPlanList $st
+            $idx = -1
+            for ($i = 0; $i -lt $list.Count; $i++) { if ([string]$list[$i]['id'] -ceq $id) { $idx = $i; break } }
+            if ($idx -lt 0) { Send-Error $stream 404 'Not Found' 'meal plan entry not found' }
+            else {
+              $rec = New-MealPlanRecord $in $list[$idx] $false
+              if ($rec['date'] -eq '') { Send-Error $stream 400 'Bad Request' 'date (YYYY-MM-DD) is required' }
+              elseif ($rec['recipeId'] -eq '' -and $rec['title'] -eq '') { Send-Error $stream 400 'Bad Request' 'recipeId or title is required' }
+              else {
+                if ($rec['recipeId'] -ne '' -and $rec['title'] -eq '') {
+                  foreach ($rc in (Get-RecipesList $st)) { if ([string]$rc['id'] -ceq $rec['recipeId']) { $rec['title'] = ConvertTo-Text (Get-Prop $rc 'name') 120; break } }
+                }
+                $list[$idx] = $rec
+                $st['mealPlan'] = $list.ToArray()
+                Save-Pantry $st
+                Send-Json $stream 200 'OK' (ConvertTo-MealPlanJson $rec)
+              }
+            }
+          }
+        }
+      }
+      elseif ($segs.Count -eq 3 -and $method -eq 'DELETE') {
+        $id = $segs[2]
+        $st = Read-Pantry
+        $keep = New-Object System.Collections.Generic.List[object]
+        $found = $false
+        foreach ($m in (Get-MealPlanList $st)) { if ([string]$m['id'] -ceq $id) { $found = $true } else { $keep.Add($m) } }
+        if (-not $found) { Send-Error $stream 404 'Not Found' 'meal plan entry not found' }
+        else {
+          $st['mealPlan'] = $keep.ToArray()
+          Save-Pantry $st
+          Send-Json $stream 200 'OK' '{"ok":true}'
+          Write-Log 'Meal plan entry deleted'
+        }
+      }
+      else { Send-Error $stream 404 'Not Found' 'unknown endpoint' }
+    }
     elseif ($segs.Count -ge 2 -and $segs[1] -eq 'shopping') {
       # GET /api/shopping | POST /api/shopping | POST /api/shopping/clear-checked | PUT/DELETE /api/shopping/<id>
       if ($segs.Count -eq 2 -and ($method -eq 'GET' -or $method -eq 'HEAD')) {
@@ -1833,6 +2739,120 @@ while ($true) {
           $st['shoppingList'] = $keep.ToArray()
           Save-Pantry $st
           Send-Json $stream 200 'OK' '{"ok":true}'
+        }
+      }
+      else { Send-Error $stream 404 'Not Found' 'unknown endpoint' }
+    }
+
+
+    elseif ($segs.Count -ge 2 -and $segs[1] -eq 'push') {
+      # v21 web push
+      # GET  /api/push/key                      -> { publicKey }   (never the private key)
+      # POST /api/push/subscribe                { endpoint, person }
+      # POST /api/push/unsubscribe              { endpoint }
+      # POST /api/push/status                   { endpoint } -> { subscribed, person }
+      # POST /api/push/test                     { endpoint }
+      # POST /api/push/pending                  { endpoint } -> { from, chore }
+      if ($segs.Count -eq 3 -and $segs[2] -eq 'key' -and ($method -eq 'GET' -or $method -eq 'HEAD')) {
+        $keys = Get-VapidKeys
+        Send-Json $stream 200 'OK' ('{"publicKey":' + (ConvertTo-JsonString ([string]$keys.publicKey)) + '}')
+      }
+      elseif ($segs.Count -eq 3 -and $method -eq 'POST' -and @('subscribe', 'unsubscribe', 'status', 'test', 'pending') -contains $segs[2]) {
+        $in = $null
+        try { $in = Read-JsonBody $bodyBytes } catch { $in = $null }
+        if ($null -eq $in -or $in -is [System.Array]) { Send-Error $stream 400 'Bad Request' 'expected JSON' }
+        else {
+          $ep = ([string](Get-Prop $in 'endpoint')).Trim()
+          if (-not (Test-PushEndpoint $ep)) { Send-Error $stream 400 'Bad Request' 'unsupported push endpoint' }
+          elseif ($segs[2] -eq 'subscribe') {
+            $person = ConvertTo-Text (Get-Prop $in 'person') 40
+            $st = Read-Pantry
+            $known = $false
+            foreach ($m in (Get-HouseholdMembers $st)) { if ($m -ieq $person) { $known = $true; $person = $m } }
+            $p256 = ''; $auth = ''; $validKeys = $true
+            $inKeys = Get-Prop $in 'keys'
+            if ($null -ne $inKeys) {
+              $p256 = [string](Get-Prop $inKeys 'p256dh')
+              $auth = [string](Get-Prop $inKeys 'auth')
+              try {
+                if ($p256.Length -gt 100 -or $auth.Length -gt 40) { throw 'invalid' }
+                [byte[]]$pb = ConvertFrom-B64Url $p256
+                [byte[]]$ab = ConvertFrom-B64Url $auth
+                if (Initialize-PushCrypto) { $validKeys = [HouseholdWebPushCrypto]::ValidKeys($pb, $ab) }
+                else { $validKeys = ($pb.Length -eq 65 -and $pb[0] -eq 4 -and $ab.Length -eq 16) }
+              } catch { $validKeys = $false }
+            }
+            if (-not $known) { Send-Error $stream 400 'Bad Request' 'choose who this phone belongs to first' }
+            elseif (-not $validKeys) { Send-Error $stream 400 'Bad Request' 'invalid notification keys' }
+            else {
+              $subs = Read-PushSubs
+              $existingSub = $null
+              foreach ($x in $subs) { if ([string]$x.endpoint -ceq $ep) { $existingSub = $x } }
+              if ($null -eq $existingSub -and $subs.Count -ge $PushMaxSubs) { Send-Error $stream 507 'Insufficient Storage' 'too many phones registered' }
+              else {
+                if ($null -eq $existingSub) {
+                  $existingSub = [ordered]@{ endpoint = $ep; person = $person; createdAt = (Get-Now); p256dh = $p256; auth = $auth; queue = (New-Object System.Collections.Generic.List[object]) }
+                  $subs.Add($existingSub)
+                  Write-Log ('Push: phone registered for ' + $person)
+                } else {
+                  if ([string]$existingSub.person -ine $person) { $existingSub.queue.Clear() }
+                  $existingSub.person = $person
+                  if ($p256 -ne '') { $existingSub.p256dh = $p256; $existingSub.auth = $auth }
+                }
+                $null = Get-VapidKeys
+                Save-PushSubs $subs
+                Send-Json $stream 200 'OK' ('{"ok":true,"person":' + (ConvertTo-JsonString $person) + '}')
+              }
+            }
+          }
+          elseif ($segs[2] -eq 'unsubscribe') {
+            $subs = Read-PushSubs
+            $keep = New-Object System.Collections.Generic.List[object]
+            foreach ($x in $subs) { if ([string]$x.endpoint -cne $ep) { $keep.Add($x) } }
+            Save-PushSubs $keep
+            Send-Json $stream 200 'OK' '{"ok":true}'
+          }
+          elseif ($segs[2] -eq 'status') {
+            $subs = Read-PushSubs
+            $person = ''
+            $found = $false
+            foreach ($x in $subs) { if ([string]$x.endpoint -ceq $ep) { $found = $true; $person = [string]$x.person } }
+            Send-Json $stream 200 'OK' ('{"subscribed":' + $(if ($found) { 'true' } else { 'false' }) + ',"person":' + (ConvertTo-JsonString $person) + '}')
+          }
+          elseif ($segs[2] -eq 'pending') {
+            $subs = Read-PushSubs
+            $mid = [string](Get-Prop $in 'id')
+            $m = $null
+            $changed = $false
+            foreach ($x in $subs) {
+              if ([string]$x.endpoint -ceq $ep) {
+                for ($qi = 0; $qi -lt $x.queue.Count; $qi++) {
+                  if ($mid -eq '' -or [string]$x.queue[$qi].id -ceq $mid) {
+                    $m = $x.queue[$qi]
+                    # Messages before the displayed encrypted one are older; discard them too.
+                    for ($qj = 0; $qj -le $qi; $qj++) { $x.queue.RemoveAt(0) }
+                    $changed = $true
+                    break
+                  }
+                }
+              }
+            }
+            if ($changed) { Save-PushSubs $subs }
+            if ($null -eq $m) { Send-Json $stream 200 'OK' '{"from":"","chore":""}' }
+            else { Send-Json $stream 200 'OK' (ConvertTo-PushMessageJson $m) }
+          }
+          elseif ($segs[2] -eq 'test') {
+            $subs = Read-PushSubs
+            $found = $false
+            foreach ($x in $subs) { if ([string]$x.endpoint -ceq $ep) { $found = $true } }
+            if (-not $found) { Send-Error $stream 404 'Not Found' 'this phone is not registered for notifications' }
+            else {
+              $r = Send-PushToPerson '' 'Household Manager' 'Test notification' $ep
+              if ($r.accepted -gt 0) { Send-Json $stream 200 'OK' '{"ok":true,"result":"accepted"}' }
+              elseif ($r.phones -eq 0 -or $r.expired -eq $r.phones) { Send-Json $stream 200 'OK' '{"ok":false,"result":"expired"}' }
+              else { Send-Json $stream 502 'Bad Gateway' '{"ok":false,"result":"failed","error":"the push service did not accept the test notification"}' }
+            }
+          }
         }
       }
       else { Send-Error $stream 404 'Not Found' 'unknown endpoint' }

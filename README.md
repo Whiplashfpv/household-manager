@@ -1,19 +1,26 @@
 # Household Manager
 
-Household Manager is a self-hosted household app for Windows. One home PC serves a simple web app that everyone in the household can open on their phones. Inventory, shopping, chores, projects, and recipes are saved on that PC, so every device sees the same live data.
+Household Manager is a self-hosted household app for Windows. One home PC serves a simple web app that everyone in the household can open on their phones. Inventory, shopping, chores, projects, recipes, and meal plans are saved on that PC, so every device sees the same live data.
 
-It is an installable mobile web app (PWA). There is no cloud account, and nothing is uploaded anywhere.
+It is an installable mobile web app (PWA). There is no cloud account. Your household data stays on your PC. If you turn on phone notifications, those notifications are delivered through your browser's push service.
 
 ## Features
 
 - **Pantry and expiration tracking.** Track items in Pantry, Freezer, Fridge, Spices, and Other. Mark items Have, Low, or Out, and give them an optional expiration date. Expired items and items due within 7 days show up under Expiring Soon.
 - **Recipes with smart ingredient matching.** Save recipes and see which ingredients you already have. Plain water (including hot, cold, or ice water) is not treated as an ingredient the checker looks for.
+- **Favorites, ratings, and linked sides.** Star favorite recipes, rate them from 1 to 5 stars, and use **Goes well with** to link dishes to recipes in the **Sides** category.
+- **Shared meal planning.** Plan dinners, and optional breakfasts and lunches, in week or month view. The recipe picker shows favorites first and pre-checks linked sides. **Build shopping list** adds missing ingredients, and **Cooked it** deducts the ingredients from inventory and lets you rate the meal.
+- **Scheduled and urgent chores.** Pick a start date or due date, check off recurring chores within an early check-off window, and mark chores as urgent to notify another household member.
+- **Optional phone notifications.** Choose your household member under Settings, then turn on **Notifications on this phone**.
+- **Back button and restored navigation.** Back steps through open sheets and closes the topmost sheet or recipe. The app reopens on the last tab and recipe you were viewing.
 - **Keep-screen-awake cooking mode.** While a recipe is open, turn on **Keep screen awake** so the phone does not dim while you cook.
 - **Automatic cup conversion for flour, sugar, and rice.** If you enter these dry staples by weight, they are stored in cups: flour about 3.75 cups per lb, granulated or brown sugar about 2.25 cups per lb, powdered sugar about 3.75 cups per lb, and dry rice about 2.35 cups per lb.
 - **Shopping list.** Keep a shared shopping list, and add pantry items that are low or out.
 - **Chores, points, and projects.** Assign chores, spin the chore wheel, track points, XP, levels, and streaks, and plan household projects.
 - **Per-device household profiles.** Each phone can remember who is using it. Household members start empty on a fresh install; add or remove people in Settings.
 - **Installable mobile PWA.** Add the app to your home screen and use it like a regular app. If the PC is unreachable, the phone shows the last list it loaded.
+
+Current version: **v1.1.0**. See [CHANGELOG.md](CHANGELOG.md) for release history.
 
 ## Windows quick start
 
@@ -68,10 +75,18 @@ Everything stays on the PC:
 | `Data\pantry.json` | The live household data |
 | `Backups\pantry-latest.json` | The newest backup copy |
 | `Backups\pantry-YYYY-MM-DD.json` | One backup per day |
+| `<app folder>-Private\vapid.json` | Notification signing keys, generated automatically on first run |
+| `<app folder>-Private\push-subscriptions.json` | Devices that turned on notifications |
+
+The private notification folder is created next to the app folder (for example, `C:\HouseholdManager-Private` for an app in `C:\HouseholdManager`), outside the files served to phones. Keep it when updating. If you delete it, the next server start creates new keys and each phone needs to turn notifications on again.
 
 To restore a backup, stop the server, copy a file from `Backups` over `Data\pantry.json`, and start the server again.
 
-`Data\`, `Backups\`, logs, and PID files are ignored by git so household data is not committed.
+`Data\`, `Backups\`, notification keys and subscriptions, logs, and PID files are ignored by git so household data is not committed.
+
+## Phone notifications
+
+Phone notifications require HTTPS, such as the Tailscale link above. In the app, open Settings, choose who is using that phone, and turn on **Notifications on this phone**. Use **Send a test to this phone** to check delivery. On iPhone, notifications work on iOS 16.4 or later after adding the app to the Home Screen. The PC needs an internet connection to send notifications.
 
 ## Updating
 

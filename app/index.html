@@ -12,7 +12,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="styles.css?v=22">
 </head>
 <body>
 <header class="topbar">
@@ -29,6 +29,7 @@
     <button type="button" data-view="chores" role="tab">Chores <span class="tbadge" id="choreBadge" hidden></span></button>
     <button type="button" data-view="projects" role="tab">Projects <span class="tbadge" id="projBadge" hidden></span></button>
     <button type="button" data-view="recipes" role="tab">Recipes <span class="tbadge" id="recipeBadge" hidden></span></button>
+    <button type="button" data-view="mealplan" role="tab">Meal Plan <span class="tbadge" id="mealBadge" hidden></span></button>
   </div>
   <div class="searchwrap" id="invControls1">
     <div class="searchrow">
@@ -74,6 +75,7 @@
   <button type="button" id="clearCheckedBtn" class="btn secondary clearchecked" hidden>Clear checked</button>
 </section>
 <section id="choreView" hidden>
+  <div id="urgentSection" class="urgentsec" hidden></div>
   <div class="ptsbar" id="pointsBar">
     <div class="ptsvals" id="pointsVals"></div>
     <button type="button" id="rewardsBtn" class="btn secondary rwbtn">&#127873; Rewards</button>
@@ -116,11 +118,31 @@
   </div>
   <div class="pills rfilters" id="recipeStatusChips" role="tablist" aria-label="Recipe availability filter">
     <button type="button" data-v="all" class="pill on">All</button>
+    <button type="button" data-v="fav" class="pill">&#9733; Favorites</button>
     <button type="button" data-v="ready" class="pill">Ready to cook</button>
     <button type="button" data-v="missing" class="pill">Missing items</button>
   </div>
   <div class="pills rfilters rcats" id="recipeCatChips" aria-label="Recipe category filter"></div>
   <div id="recipeList" aria-live="polite"></div>
+</section>
+<section id="mealPlanView" hidden>
+  <div class="mphead">
+    <div class="mpmode" role="tablist" aria-label="Calendar view">
+      <button type="button" id="mpModeWeek" class="on" role="tab">Week</button>
+      <button type="button" id="mpModeMonth" role="tab">Month</button>
+    </div>
+    <div class="mpnav">
+      <button type="button" id="mpPrev" class="btn secondary mpnavbtn" aria-label="Previous">&#8249;</button>
+      <div id="mpRangeLabel" class="mprange"></div>
+      <button type="button" id="mpNext" class="btn secondary mpnavbtn" aria-label="Next">&#8250;</button>
+      <button type="button" id="mpToday" class="btn secondary mptoday">Today</button>
+    </div>
+    <div class="mpactions">
+      <button type="button" id="mpBuildShop" class="btn primary mpbuildbtn">&#128722; Build shopping list</button>
+      <span id="mpWeekSummary" class="muted mpsummary"></span>
+    </div>
+  </div>
+  <div id="mealPlanBody" aria-live="polite"></div>
 </section>
 
 <div class="bottombar">
@@ -197,6 +219,9 @@
         <label>Repeat<select id="cFreq" class="sel"></select></label>
         <label>Assigned to<select id="cWho" class="sel"></select></label>
       </div>
+      <label id="cStartLabel"><span id="cStartText">Starts on</span><input id="cStart" type="date"></label>
+      <p class="muted timehint" id="cStartHint">The day this chore is first due. Repeating chores keep this day as their cycle.</p>
+      <label class="checkline urgentcheck"><input id="cUrgent" type="checkbox"> Urgent</label>
       <div class="lbl">Estimated time (minutes)</div>
       <div class="timechips" id="cTimeChips">
         <button type="button" data-min="5">5m</button><button type="button" data-min="10">10m</button><button type="button" data-min="15">15m</button><button type="button" data-min="30">30m</button><button type="button" data-min="45">45m</button><button type="button" data-min="60">60m</button>
@@ -280,12 +305,13 @@
 
 <div id="recipeDetail" class="sheet" hidden>
   <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="rdName">
-    <div class="dhead"><h2 id="rdName"></h2><button type="button" id="recipeDetailX" class="xbtn" aria-label="Close">&times;</button></div>
+    <div class="dhead"><h2 id="rdName"></h2><button type="button" id="rdFavBtn" class="favbtn" aria-label="Toggle favorite" title="Toggle favorite">&#9734;</button><button type="button" id="recipeDetailX" class="xbtn" aria-label="Close">&times;</button></div>
     <div class="rmeta" id="rdMeta"></div>
     <div id="rdAvail"></div>
     <h3 class="rsec">Ingredients</h3>
     <div id="rdIngredients" class="ringlist"></div>
     <button type="button" id="rdAddMissing" class="btn secondary raddall" hidden>+ Add all missing to Shopping</button>
+    <div id="rdSidesWrap" hidden><div class="rsecrow"><h3 class="rsec">Goes well with</h3><button type="button" id="rdEditSides" class="linkbtn">Edit sides</button></div><div id="rdSides" class="rsides"></div></div>
     <h3 class="rsec">Directions</h3>
     <div id="rdDirections" class="rdirections"></div>
     <div id="rdNotesWrap"><h3 class="rsec">Notes</h3><div id="rdNotes" class="dnotes"></div></div>
@@ -311,6 +337,8 @@
         <label>Prep time<input id="rPrep" maxlength="30" placeholder="e.g. 10 min"></label>
         <label>Cook time<input id="rCook" maxlength="30" placeholder="e.g. 15 min"></label>
       </div>
+      <label class="checkline favcheck"><input id="rFav" type="checkbox"> &#9733; Favorite recipe</label>
+      <div id="rSidesWrap" class="rsideswrap"><div class="lbl">Goes well with (Sides)</div><div id="rSidesList" class="sidechecks"></div></div>
       <div class="lbl">Ingredients</div>
       <div id="rIngRows" class="ringrows"></div>
       <datalist id="invNames"></datalist>
@@ -334,6 +362,13 @@
     <h3 class="seth" id="deviceUserTitle">Who's using this device?</h3>
     <p class="muted setp">Saved on this phone only &mdash; personalizes greetings, points, rewards, and chore check-offs.</p>
     <div class="userpills" id="deviceUserPills" role="group" aria-label="Who's using this device?"></div>
+    </div>
+    <h3 class="seth">Notifications on this phone</h3>
+    <p class="muted setp" id="notifyStatus">Checking notification settings...</p>
+    <div class="addrow" id="notifyBtns">
+      <button type="button" id="notifyOnBtn" class="btn primary">Turn on</button>
+      <button type="button" id="notifyOffBtn" class="btn secondary" hidden>Turn off</button>
+      <button type="button" id="notifyTestBtn" class="btn secondary" hidden>Send a test to this phone</button>
     </div>
     <h3 class="seth">Unit types</h3>
     <p class="muted setp">Choices in the Unit dropdown (can, bottle, tub...).</p>
@@ -449,6 +484,65 @@
   </div>
 </div>
 <div id="toast" class="toast" hidden></div>
-<script src="app.js"></script>
+<div id="whoNotifySheet" class="sheet" hidden>
+  <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="whoNotifyTitle">
+    <h2 id="whoNotifyTitle">Who is sending?</h2>
+    <p class="muted" id="whoNotifyText"></p>
+    <div class="addrow" id="whoNotifyBtns"></div>
+    <div class="sheetbtns"><span class="grow"></span><button type="button" id="whoNotifyCancel" class="btn secondary">Cancel</button></div>
+  </div>
+</div>
+
+<div id="mealPickerSheet" class="sheet" hidden>
+  <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="mpPickerTitle">
+    <div class="dhead"><h2 id="mpPickerTitle">Plan Meal</h2><button type="button" id="mpPickerX" class="xbtn" aria-label="Close">&times;</button></div>
+    <div class="searchbox mpsearchbox">
+      <input id="mpSearch" class="search mpsearch" type="search" placeholder="Search recipes..." autocomplete="off" aria-label="Search recipes">
+    </div>
+    <div id="mpRecipeList" class="mpreciplist" role="listbox" aria-label="Recipes"></div>
+    <label class="mpcustomlbl">Or type a quick meal<input id="mpCustomTitle" maxlength="120" placeholder="e.g. Leftovers, Grilling out..."></label>
+    <div id="mpSidesWrap" hidden>
+      <div class="lbl">Sides (linked sides pre-checked)</div>
+      <div id="mpSidesList" class="sidechecks"></div>
+    </div>
+    <label>Notes (optional)<input id="mpNotes" maxlength="300" placeholder="e.g. Start crockpot at 9 AM"></label>
+    <div class="sheetbtns">
+      <button type="button" id="mpDelete" class="btn danger" hidden>Remove</button>
+      <span class="grow"></span>
+      <button type="button" id="mpCancel" class="btn secondary">Cancel</button>
+      <button type="button" id="mpSave" class="btn primary">Save</button>
+    </div>
+  </div>
+</div>
+
+<div id="cookedSheet" class="sheet" hidden>
+  <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="cookedTitle">
+    <div class="dhead"><h2 id="cookedTitle">Cooked it!</h2><button type="button" id="cookedX" class="xbtn" aria-label="Close">&times;</button></div>
+    <div id="cookedMealName" class="cookedmealname"></div>
+    <div class="lbl">Rate this meal</div>
+    <div id="cookedStars" class="starpicker" role="radiogroup" aria-label="Meal rating">
+      <button type="button" data-star="1" aria-label="1 star">&#9734;</button>
+      <button type="button" data-star="2" aria-label="2 stars">&#9734;</button>
+      <button type="button" data-star="3" aria-label="3 stars">&#9734;</button>
+      <button type="button" data-star="4" aria-label="4 stars">&#9734;</button>
+      <button type="button" data-star="5" aria-label="5 stars">&#9734;</button>
+      <span id="cookedRatingText" class="muted"></span>
+    </div>
+    <label class="checkline favcheck" id="cookedFavWrap"><input id="cookedFav" type="checkbox"> &#9733; Keep as a favorite</label>
+    <div class="lbl">Deduct from pantry</div>
+    <div id="cookedDeductList" class="deductlist"></div>
+    <div id="cookedSkippedWrap" hidden>
+      <div class="lbl">Skipped (adjust manually if needed)</div>
+      <div id="cookedSkippedList" class="skippedlist"></div>
+    </div>
+    <div class="sheetbtns">
+      <button type="button" id="cookedCancel" class="btn secondary">Cancel</button>
+      <span class="grow"></span>
+      <button type="button" id="cookedConfirm" class="btn primary">Save &amp; Update Pantry</button>
+    </div>
+  </div>
+</div>
+
+<script src="app.js?v=22"></script>
 </body>
 </html>
